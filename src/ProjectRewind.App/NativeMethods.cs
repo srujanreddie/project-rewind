@@ -1,0 +1,238 @@
+using System.Runtime.InteropServices;
+
+namespace ProjectRewind.App;
+
+internal static class NativeMethods
+{
+    internal static readonly nint DpiAwarenessContextPerMonitorAwareV2 = -4;
+
+    internal const uint ProcessQueryLimitedInformation = 0x1000;
+    internal const uint ProcessVmRead = 0x0010;
+    internal const int ErrorAccessDenied = 5;
+    internal const int ErrorInsufficientBuffer = 122;
+
+    internal const int GwlExStyle = -20;
+    internal const long WsExToolWindow = 0x00000080L;
+    internal const long WsExAppWindow = 0x00040000L;
+    internal const long WsExNoActivate = 0x08000000L;
+    internal const int WsPopup = unchecked((int)0x80000000);
+    internal const uint GwOwner = 4;
+
+    internal const uint DwmwaCloaked = 14;
+    internal const uint MonitorDefaultToNearest = 2;
+    internal const uint MonitorInfoPrimary = 1;
+
+    internal const int SwShowNormal = 1;
+    internal const int SwShowMinimized = 2;
+    internal const int SwShowMaximized = 3;
+    internal const int SwShowNoActivate = 4;
+    internal const int SwShow = 5;
+    internal const int SwMinimize = 6;
+    internal const int SwShowMinNoActive = 7;
+    internal const int SwShowNa = 8;
+    internal const int SwRestore = 9;
+
+    internal const int ProcessBasicInformationClass = 0;
+    internal const int ProcessWow64InformationClass = 26;
+    internal const ushort ImageFileMachineI386 = 0x014C;
+    internal const ushort ImageFileMachineArmNt = 0x01C4;
+
+    internal const int WmQueryEndSession = 0x0011;
+    internal const int WmEndSession = 0x0016;
+
+    internal const uint CryptProtectUiForbidden = 0x1;
+
+    internal delegate bool EnumWindowsProc(nint hwnd, nint lParam);
+    internal delegate bool MonitorEnumProc(nint hMonitor, nint hdcMonitor, ref RECT lprcMonitor, nint dwData);
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct POINT
+    {
+        public int X;
+        public int Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct RECT
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+
+        public int Width => Right - Left;
+        public int Height => Bottom - Top;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct WINDOWPLACEMENT
+    {
+        public uint length;
+        public uint flags;
+        public uint showCmd;
+        public POINT ptMinPosition;
+        public POINT ptMaxPosition;
+        public RECT rcNormalPosition;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct MONITORINFO
+    {
+        public uint cbSize;
+        public RECT rcMonitor;
+        public RECT rcWork;
+        public uint dwFlags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct PROCESS_BASIC_INFORMATION
+    {
+        public nint Reserved1;
+        public nint PebBaseAddress;
+        public nint Reserved2_0;
+        public nint Reserved2_1;
+        public nuint UniqueProcessId;
+        public nint Reserved3;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct DATA_BLOB
+    {
+        public uint cbData;
+        public nint pbData;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool SetProcessDpiAwarenessContext(nint value);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool SetProcessShutdownParameters(uint dwLevel, uint dwFlags);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, nint lParam);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool IsWindowVisible(nint hwnd);
+
+    [DllImport("user32.dll")]
+    internal static extern uint GetWindowThreadProcessId(nint hwnd, out uint lpdwProcessId);
+
+    [DllImport("user32.dll")]
+    internal static extern nint GetWindow(nint hwnd, uint uCmd);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool GetWindowRect(nint hwnd, out RECT lpRect);
+
+    [DllImport("user32.dll", EntryPoint = "GetClassNameW", CharSet = CharSet.Unicode, SetLastError = true)]
+    internal static extern int GetClassName(nint hwnd, [Out] char[] lpClassName, int nMaxCount);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW", SetLastError = true)]
+    private static extern nint GetWindowLongPtr64(nint hwnd, int nIndex);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW", SetLastError = true)]
+    private static extern int GetWindowLong32(nint hwnd, int nIndex);
+
+    internal static nint GetWindowLongPtr(nint hwnd, int nIndex)
+        => nint.Size == 8 ? GetWindowLongPtr64(hwnd, nIndex) : GetWindowLong32(hwnd, nIndex);
+
+    [DllImport("dwmapi.dll")]
+    internal static extern int DwmGetWindowAttribute(nint hwnd, uint dwAttribute, out uint pvAttribute, int cbAttribute);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool GetWindowPlacement(nint hwnd, ref WINDOWPLACEMENT lpwndpl);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool SetWindowPlacement(nint hwnd, [In] ref WINDOWPLACEMENT lpwndpl);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool EnumDisplayMonitors(nint hdc, nint lprcClip, MonitorEnumProc lpfnEnum, nint dwData);
+
+    [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool GetMonitorInfo(nint hMonitor, ref MONITORINFO lpmi);
+
+    [DllImport("user32.dll")]
+    internal static extern nint MonitorFromRect([In] ref RECT lprc, uint dwFlags);
+
+    [DllImport("user32.dll")]
+    internal static extern nint MonitorFromWindow(nint hwnd, uint dwFlags);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    internal static extern nint OpenProcess(uint dwDesiredAccess, [MarshalAs(UnmanagedType.Bool)] bool bInheritHandle, uint dwProcessId);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool CloseHandle(nint hObject);
+
+    [DllImport("kernel32.dll", EntryPoint = "QueryFullProcessImageNameW", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool QueryFullProcessImageName(nint hProcess, uint dwFlags, [Out] char[] lpExeName, ref uint lpdwSize);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    internal static extern int GetApplicationUserModelId(
+        nint hProcess,
+        ref uint applicationUserModelIdLength,
+        [Out] char[] applicationUserModelId);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool IsWow64Process2(nint hProcess, out ushort pProcessMachine, out ushort pNativeMachine);
+
+    [DllImport("ntdll.dll")]
+    internal static extern int NtQueryInformationProcess(
+        nint processHandle,
+        int processInformationClass,
+        out PROCESS_BASIC_INFORMATION processInformation,
+        int processInformationLength,
+        out int returnLength);
+
+    [DllImport("ntdll.dll")]
+    internal static extern int NtQueryInformationProcess(
+        nint processHandle,
+        int processInformationClass,
+        out nint processInformation,
+        int processInformationLength,
+        out int returnLength);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool ReadProcessMemory(
+        nint hProcess,
+        nint lpBaseAddress,
+        [Out] byte[] lpBuffer,
+        nint nSize,
+        out nint lpNumberOfBytesRead);
+
+    [DllImport("crypt32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool CryptProtectData(
+        ref DATA_BLOB pDataIn,
+        string? szDataDescr,
+        nint pOptionalEntropy,
+        nint pvReserved,
+        nint pPromptStruct,
+        uint dwFlags,
+        out DATA_BLOB pDataOut);
+
+    [DllImport("crypt32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool CryptUnprotectData(
+        ref DATA_BLOB pDataIn,
+        nint ppszDataDescr,
+        nint pOptionalEntropy,
+        nint pvReserved,
+        nint pPromptStruct,
+        uint dwFlags,
+        out DATA_BLOB pDataOut);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    internal static extern nint LocalFree(nint hMem);
+}

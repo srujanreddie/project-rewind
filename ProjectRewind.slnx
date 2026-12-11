@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="src/ProjectRewind.App/ProjectRewind.App.csproj" />
+  <Project Path="tests/ProjectRewind.Tests/ProjectRewind.Tests.csproj" />
+</Solution>

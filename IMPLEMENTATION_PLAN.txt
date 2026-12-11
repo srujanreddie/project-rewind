@@ -1,0 +1,353 @@
+PROJECT REWIND — IMPLEMENTATION PLAN
+================================================================================
+
+MISSING .NET 8 SDK NOTICE
+--------------------------------------------------------------------------------
+Only .NET 10.0.401 SDK (dotnet --version = 10.0.401) and 10.0.9 / 10.0.12
+runtimes (Microsoft.NETCore.App, Microsoft.WindowsDesktop.App,
+Microsoft.AspNetCore.App) are installed.
+.NET 8 SDK and .NET 8 runtimes are MISSING.
+
+Plan Target: Target net10.0-windows (LTS) in both ProjectRewind.App and
+ProjectRewind.Tests so the build and `dotnet test` run immediately with zero
+extra SDK installs or roll-forward configuration. (If you specifically require
+net8.0-windows, install the .NET 8 SDK before building.)
+
+
+ENVIRONMENT INSPECTION SUMMARY (READ-ONLY)
+--------------------------------------------------------------------------------
+- .NET SDKs / Runtimes : 10.0.401 only; Microsoft.WindowsDesktop.App 10.0.9 & 10.0.12
+- Windows Version/Build: Windows 11 25H2 (cmd /c ver: 10.0.26200.10248;
+                         registry DisplayVersion: 25H2, CurrentBuild: 26200,
+                         UBR: 10248, EditionID: CoreSingleLanguage)
+                         Note: Get-CimInstance is restricted in this sandbox
+                         (CIM access denied), so the app and tests use zero
+                         WMI/CIM dependencies.
+- Workspace            : c:\Users\SRUJAN REDDY\Downloads\PROJECT REWIND
+                         (0 source/project items prior to this plan file)
+
+
+1. ARCHITECTURE & MINIMAL FILE TREE
+--------------------------------------------------------------------------------
+No DI containers, IHost, extra service/repository interfaces, databases,
+CsWin32 generators, or Session 0 Windows Services.
+
+ProjectRewind.slnx
+src/ProjectRewind.App/
+  ProjectRewind.App.csproj
+  Program.cs              # Entry args hook (Phase 2), DPI setup, shutdown band,
+                          # SingleInstance Mutex, Application.Run
+  Models.cs               # SessionSnapshot, CapturedWindow, CapturedExplorerWindow,
+                          # BoundsRect, MonitorWorkArea
+  NativeMethods.cs        # Explicit [DllImport] Win32/NT/DWM/AppModel P/Invokes +
+                          # structs (no unsafe, no PIA)
+  WindowCapture.cs        # EnumWindows, filters, QueryFullProcessImageNameW,
+                          # PEB cmdline, Aumid, GetWindowPlacement
+  ExplorerCapture.cs      # Persistent STA worker calling IShellWindows via IDispatch
+                          # (no dynamic/PIA) + RCW release
+  SnapshotStore.cs        # Canonical SHA-256 skip-unchanged + atomic .tmp -> replace
+                          # in %LOCALAPPDATA%\ProjectRewind\snapshot.json
+  SessionRestorer.cs      # Background restore, duplicate/browser avoidance,
+                          # <=8s HWND wait, clamping + SetWindowPlacement
+  TrayAppContext.cs       # ApplicationContext, NotifyIcon, 5-item ContextMenuStrip,
+                          # 20s timer, HKCU Run toggle, ShutdownMonitorWindow
+tests/ProjectRewind.Tests/
+  ProjectRewind.Tests.csproj
+  SnapshotTests.cs        # JSON round-trip, skip-unchanged, atomic .tmp ->
+                          # snapshot.json, timeout lock behavior
+  MonitorClampTests.cs    # Disconnected monitor clamping, oversized window clamp,
+                          # workspace-coord math, negative coords
+  WindowFilterTests.cs    # Visibility/PID/style/cloaked/zero-size/shell/browser
+                          # filters, arg parsing, WindowsApps resolution, dedup
+ProjectRewind.Extension/  # Phase 2 (after Phase 1 passes)
+  manifest.json
+  background.js
+
+.csproj Specifications:
+- src/ProjectRewind.App/ProjectRewind.App.csproj
+  - Sdk: Microsoft.NET.Sdk
+  - OutputType: WinExe
+  - TargetFramework: net10.0-windows
+  - UseWindowsForms: true
+  - ApplicationHighDpiMode: PerMonitorV2
+  - Prefer32Bit: false
+  - Nullable: enable
+  - ImplicitUsings: enable
+  - InternalsVisibleTo: ProjectRewind.Tests
+
+- tests/ProjectRewind.Tests/ProjectRewind.Tests.csproj
+  - Sdk: Microsoft.NET.Sdk
+  - TargetFramework: net10.0-windows
+  - UseWindowsForms: true
+  - IsPackable: false
+  - IsTestProject: true
+  - Nullable: enable
+  - ImplicitUsings: enable
+  - Package/Project refs: Microsoft.NET.Test.Sdk, xunit,
+    xunit.runner.visualstudio, and ProjectRewind.App.csproj
+
+
+2. PHASE 1: CORE DESKTOP MVP (STEP-BY-STEP)
+--------------------------------------------------------------------------------
+
+Step 1: Startup DPI, Single-Instance & User-Session Tray
+        (Program.cs, TrayAppContext.cs)
+1. Native Messaging Hook Reservation (Line 1 of Main):
+   Check args for "chrome-extension://" or "extension://" BEFORE DPI, WinForms,
+   or Mutex initialization (in Phase 1 returns 0; Phase 2 hooks the
+   stdio-to-NamedPipe relay here so browser relay processes never hit
+   SingleInstance).
+2. DPI Setup:
+   Call NativeMethods.SetProcessDpiAwarenessContext((nint)(-4))
+   (DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) before any WinForms API,
+   Control, NativeWindow, or NotifyIcon creation, followed by:
+   - Application.SetHighDpiMode(HighDpiMode.PerMonitorV2)
+   - Application.EnableVisualStyles()
+   - Application.SetCompatibleTextRenderingDefault(false)
+3. Single Instance & Shutdown Priority:
+   Acquire new Mutex(true, @"Local\ProjectRewind.SingleInstance",
+   out bool createdNew) (exit silently if false), and call
+   SetProcessShutdownParameters(0x3FF, 0) so ProjectRewind receives shutdown
+   messages ahead of standard 0x280 apps and Explorer.
+4. User-Session Tray:
+   Run Application.Run(new TrayAppContext()) in the interactive user session
+   (never a Session 0 service, which lacks desktop HWND/COM/tray access) using
+   NotifyIcon with SystemIcons.Application.
+5. Startup Toggle:
+   Read/write HKCU\Software\Microsoft\Windows\CurrentVersion\Run value
+   "ProjectRewind" as $"\"{Environment.ProcessPath}\"" when checked, or
+   DeleteValue("ProjectRewind", false) when unchecked.
+
+Step 2: Window & Process Capture
+        (WindowCapture.cs, NativeMethods.cs, Models.cs)
+1. EnumWindows Filtering Order:
+   - Require IsWindowVisible(hwnd) == true.
+   - Call DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED=14, out uint cloaked, 4);
+     skip if cloaked != 0 (filters UWP suspended frames, other virtual
+     desktops, hidden shell panels).
+   - Skip if pid == Environment.ProcessId (GetWindowThreadProcessId).
+   - Read GWL_EXSTYLE: skip WS_EX_TOOLWINDOW (0x80), and skip owned popups
+     (GetWindow(hwnd, GW_OWNER) != 0 && (exStyle & WS_EX_APPWINDOW) == 0).
+   - Call GetWindowRect: skip zero/negative-size rects
+     (Width <= 0 || Height <= 0; minimized windows report ~160x28 at -32000
+     so they are kept).
+   - Exclude shell window classes (Progman, WorkerW, Shell_TrayWnd,
+     Shell_SecondaryTrayWnd).
+2. Executable, Optional AUMID & Command Line:
+   - Open OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION /* 0x1000 */, false, pid)
+     -> QueryFullProcessImageNameW. Skip cleanly if access fails.
+   - Exclude system shell hosts (explorer.exe, ApplicationFrameHost.exe,
+     ShellExperienceHost.exe, StartMenuExperienceHost.exe, SearchHost.exe,
+     SearchApp.exe, TextInputHost.exe, LockApp.exe, SystemSettings.exe,
+     Widgets.exe, WidgetService.exe, ScreenClippingHost.exe,
+     CrossDeviceResume.exe, dwm.exe, sihost.exe, taskhostw.exe, ctfmon.exe)
+     and browsers (chrome.exe, msedge.exe, firefox.exe, brave.exe,
+     vivaldi.exe, opera.exe, arc.exe) to prevent Phase 1/2 browser duplication.
+   - Call GetApplicationUserModelId on the 0x1000 handle (captures Aumid for
+     packaged Windows 11 apps like Store Notepad
+     Microsoft.WindowsNotepad_8wekyb3d8bbwe; cleanly ignores
+     APPMODEL_ERROR_NO_APPLICATION = 15700 on classic Win32 apps).
+   - Open OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ
+     /* 0x1010 */, false, pid) for PEB command-line extraction (zero WMI/CIM):
+     * On ERROR_ACCESS_DENIED (5) (elevated/admin apps): degrade gracefully
+       (CommandLine = null, Arguments = null, CommandLineUnavailable = true)
+       while keeping ExecutablePath and placement.
+     * Otherwise check IsWow64Process2 (processMachine is 0x014C or 0x01C4 ->
+       32-bit WOW64 ProcessWow64Information = 26, Peb32 + 0x10 -> + 0x40
+       UNICODE_STRING32; else 64-bit ProcessBasicInformation = 0, Peb + 0x20
+       -> + 0x70 UNICODE_STRING64) and ReadProcessMemory UTF-16LE bytes (capped
+       at 65534 bytes). Strip argv[0] to Arguments.
+3. Placement Capture:
+   Initialize wp.length = (uint)Marshal.SizeOf<WINDOWPLACEMENT>() and call
+   GetWindowPlacement. Convert wp.rcNormalPosition (workspace coords) to
+   virtual-screen coords using MonitorFromRect
+   (+(mi.rcWork.Left - mi.rcMonitor.Left), +(mi.rcWork.Top - mi.rcMonitor.Top))
+   and save NormalBounds + ShowCmd.
+
+Step 3: File Explorer Capture (ExplorerCapture.cs)
+1. Run one persistent STA thread (ApartmentState.STA) so COM RCWs stay isolated
+   to STA.
+2. Instantiate IShellWindows (CLSID {9BA05972-F6A8-11CF-A442-00A0C90A8F39}) via
+   Type.GetTypeFromCLSID + Activator.CreateInstance, invoking Count, Item(i),
+   FullName, HWND, and LocationURL via Type.InvokeMember (IDispatch, zero
+   dynamic/PIA bloat), releasing every RCW in finally with
+   Marshal.FinalReleaseComObject.
+3. Filter to explorer.exe with HWND != 0, IsWindowVisible == true, and
+   DWMWA_CLOAKED == 0.
+4. Parse LocationURL with Uri.TryCreate(..., out var uri) && uri.IsFile ->
+   uri.LocalPath + Directory.Exists(localPath) (skips This PC, Home, Recycle
+   Bin, search-ms:, etc.).
+5. Deduplicate by HWND (handles Windows 11 25H2 multi-tab Explorer reporting
+   multiple entries per window), capture GetWindowPlacement, and enforce
+   bounded wait (1500ms normal, 100ms shutdown with cached fallback).
+
+Step 4: Persistence & <300ms Shutdown Safety (SnapshotStore.cs, TrayAppContext.cs)
+1. Path & Unchanged Skip:
+   Save to %LOCALAPPDATA%\ProjectRewind\snapshot.json. Every 20s, compute
+   canonical SHA-256 over (Windows, ExplorerWindows) excluding CapturedAtUtc;
+   skip disk I/O if unchanged.
+2. Atomic Write:
+   Write UTF-8 JSON to snapshot.json.tmp with FileOptions.WriteThrough +
+   Flush(true), then File.Replace (or File.Move(..., overwrite: true) when
+   absent), guarded by SemaphoreSlim(1, 1).
+3. Shutdown Listener (HWND_MESSAGE Broadcast Caveat):
+   Because true HWND_MESSAGE (Parent = -3) message-only windows do NOT receive
+   top-level WM_QUERYENDSESSION / WM_ENDSESSION broadcasts, implement
+   ShutdownMonitorWindow : NativeWindow as an unshown hidden top-level window
+   (Parent = IntPtr.Zero, WS_POPUP, WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE).
+   - On WM_QUERYENDSESSION (0x0011): start a 250ms Stopwatch budget, pass
+     remainingMs to Explorer STA (<=100ms cap, else cached) and
+     SnapshotStore.TrySaveWithTimeout(remainingMs) (_saveLock.Wait(remainingMs)),
+     set _savedOnEndSession = true, and return 1.
+   - On WM_ENDSESSION (0x0016): if WParam != 0 run bounded save if not yet saved,
+     dispose tray/timer, and call Application.ExitThread().
+
+Step 5: Restore Engine (SessionRestorer.cs)
+1. Run off-UI via Task.Run with an active-restore guard.
+2. Duplicate & Browser Avoidance:
+   Snapshot current open windows and Explorer folders before launching:
+   - Skip Explorer folders already open (case-insensitive normalized path).
+   - Skip browsers; count running (NormalizedExePath/Aumid, NormalizedArgs)
+     matches and launch only savedCount - runningCount instances.
+3. Launch & <=8s HWND Wait:
+   - Classic apps launch via ProcessStartInfo (UseShellExecute = false, fallback
+     true on shell-verb errors).
+   - Windows 11 Store/Packaged App Resolution (WindowsApps): Windows 11 25H2
+     Store Notepad (Microsoft.WindowsNotepad_8wekyb3d8bbwe) owns its own
+     top-level HWND whose QueryFullProcessImageNameW path is
+     C:\Program Files\WindowsApps\..., which fails direct Process.Start.
+     Resolve \WindowsApps\ paths (or ERROR_ACCESS_DENIED) via
+     %LOCALAPPDATA%\Microsoft\WindowsApps\<ExeName> (UseShellExecute = true,
+     preserving Arguments), with explorer.exe shell:AppsFolder\<Aumid> fallback.
+   - Explorer folders launch via explorer.exe "\"<FolderPath>\""
+     (UseShellExecute = true).
+   - Poll every 100ms up to 8000ms comparing visible non-cloaked top-level HWNDs
+     against beforeHwnds, matching by pid == proc.Id or (for stub/alias handoffs
+     like Windows 11 Notepad/Explorer) by normalized exe filename/Aumid or
+     IShellWindows FolderPath.
+4. Monitor Clamping & SetWindowPlacement:
+   Enumerate EnumDisplayMonitors + GetMonitorInfoW. Pick target monitor
+   (largest rcWork intersection -> nearest center -> primary), clamp
+   Width/Height and Left/Top inside target.rcWork virtual-screen coords,
+   convert back to workspace coords (left - (rcWork.Left - rcMonitor.Left),
+   top - (rcWork.Top - rcMonitor.Top)), set wp.length and wp.showCmd, and call
+   SetWindowPlacement.
+
+Step 6: Tray Menu (TrayAppContext.cs)
+Five items on ContextMenuStrip:
+- Save Snapshot Now
+- Restore Last Session
+- Open Snapshot Folder
+- Start with Windows (checkable)
+- Exit
+
+
+3. PHASE 2: BROWSER EXTENSION (AFTER PHASE 1 PASSES)
+--------------------------------------------------------------------------------
+- Minimal MV3 Files (ProjectRewind.Extension/):
+  1. manifest.json: manifest_version: 3, minimum_chrome_version: "116", pinned
+     "key" for identical extension ID on Chrome & Edge, permissions:
+     ["tabs", "scripting", "nativeMessaging", "alarms", "system.display"],
+     host_permissions: ["http://*/*", "https://*/*", "file://*/*"],
+     background.service_worker: "background.js".
+  2. background.js: no build step, no static content scripts, no popup UI; uses
+     on-demand chrome.scripting.executeScript in ISOLATED world.
+
+- Bridge Choice: Native Messaging (chrome.runtime.connectNative) vs Authenticated
+  127.0.0.1 Bridge:
+  - Chosen: Native Messaging + In-App Stdio-to-NamedPipe Relay
+    (ProjectRewind.App.exe detects chrome-extension:// on line 1 of Main and
+    bridges GetStdHandle(-10/-11) SafeFileHandle streams — avoiding WinExe
+    Console null-stream — to a CurrentUserOnly Named Pipe
+    ProjectRewind.BrowserBridge; app writes
+    %LOCALAPPDATA%\ProjectRewind\com.projectrewind.host.json +
+    HKCU\Software\{Google\Chrome,Microsoft\Edge}\NativeMessagingHosts\com.projectrewind.host).
+  - Why over 127.0.0.1 HTTP/WebSocket: Avoids ephemeral port/token discovery
+    friction inside a sandboxed MV3 service worker, avoids localhost TCP
+    exposure/Origin-spoofing/firewall prompts, lets Chrome/Edge 116+ keep the
+    service worker alive on an open connectNative port (with chrome.alarms
+    1-min reconnect fallback), and avoids launching Chrome with non-standard
+    flags.
+
+- Capture & Restore Flow:
+  - Capture: chrome.windows.getAll({ populate: true, windowTypes: ["normal"] })
+    (skipping incognito), captures bounds/state, sorted tabs, and per-tab
+    window.scrollX/scrollY via executeScript wrapped in a 500ms Promise.race
+    inside Promise.allSettled (skipping restricted chrome:// / edge:// /
+    about: / devtools:// and tab.discarded === true tabs with 0,0 fallback).
+    Tray caches the latest browser payload from the 20s tick for <300ms
+    shutdown saves.
+  - Restore: Phase 1 leaves owned browsers ("chrome"/"edge") to Phase 2
+    (launching closed browsers once normally and pushing restore on hello).
+    background.js clamps window bounds in Chromium DIP space via
+    chrome.system.display.getInfo() (avoiding Win32 physical-pixel vs DIP
+    mismatch on >100% DPI displays), creates the window without state, restores
+    tabs[0].pinned, creates remaining tabs, applies
+    chrome.windows.update(..., { state }) if non-normal, closes starter blank
+    New Tab windows afterward, and tracks pendingScrolls consumed once on
+    chrome.tabs.onUpdated (changeInfo.status === "complete") or immediate
+    tabs.get complete check (using ResizeObserver + bounded setTimeout up to
+    2.5s, no rAF throttling in background tabs, aborting on user scroll input).
+
+
+4. VERIFICATION PLAN
+--------------------------------------------------------------------------------
+1. Automated Unit Tests (dotnet test tests/ProjectRewind.Tests/ProjectRewind.Tests.csproj):
+   - SnapshotTests: SessionSnapshot JSON round-trip (with Arguments,
+     CommandLineUnavailable, Aumid, Explorer folders, all ShowCmd states),
+     corrupt/missing file handling, atomic .tmp -> snapshot.json save leaving
+     zero .tmp files, SaveIfChanged skipping write when only CapturedAtUtc
+     changes, and TrySaveWithTimeout returning false cleanly on lock contention.
+   - MonitorClampTests: Off-screen/disconnected monitor (3000, 200, 800, 600)
+     clamped into primary rcWork; oversized (2500x1600) clamped to rcWork;
+     left/top taskbar rcWork offset workspace-coordinate round-trip;
+     negative-coordinate multi-monitor placement preserved.
+   - WindowFilterTests: Filters own PID, WS_EX_TOOLWINDOW, owned
+     non-WS_EX_APPWINDOW popups, 0x0 rects, DWMWA_CLOAKED != 0, shell classes
+     (Progman, Shell_TrayWnd), shell hosts (ApplicationFrameHost.exe,
+     ShellExperienceHost.exe, explorer.exe), and browsers; ExtractArguments
+     quoted/unquoted/null handling; ResolveLaunchTarget (\WindowsApps\ ->
+     %LOCALAPPDATA%\Microsoft\WindowsApps\... -> shell:AppsFolder\<Aumid>);
+     ComputePendingLaunches duplicate subtraction.
+
+2. Local Smoke Test (Windows 11 25H2):
+   - Run dotnet test, then launch ProjectRewind.App
+     (dotnet run --project src/ProjectRewind.App) and verify tray icon appears
+     with zero taskbar/Alt+Tab windows.
+   - Open a local File Explorer folder (C:\Windows\Temp), a virtual This PC
+     Explorer window, Notepad (Store Notepad) at a custom position/size, and
+     Edge/Chrome.
+   - Click Save Snapshot Now -> Open Snapshot Folder -> inspect
+     %LOCALAPPDATA%\ProjectRewind\snapshot.json (verify Notepad + C:\Windows\Temp
+     saved; This PC, browser, shell hosts, and ProjectRewind excluded).
+   - Leave idle 25s (timestamp unchanged), move Notepad 100px and wait 25s
+     (snapshot.json updates).
+   - Close File Explorer + Notepad (keep browser open) -> click Restore Last
+     Session -> verify both relaunch and snap to saved bounds in <=8s with no
+     duplicate browser window.
+   - Toggle Start with Windows and verify via:
+     reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v ProjectRewind
+     then click Exit.
+
+
+5. EXPLICITLY DEFERRED (PHASE 3) & KNOWN EDGE CASES
+--------------------------------------------------------------------------------
+- UWP / Packaged Multi-Process Hosting:
+  ApplicationFrameHost.exe hosts classic UWP CoreWindow child processes; Phase 1
+  excludes ApplicationFrameHost.exe, deferring full
+  IApplicationActivationManager::ActivateApplication + child-window AUMID
+  discovery to Phase 3 (while handling Store apps that own their own HWND like
+  Windows 11 Notepad via App Execution Alias / Aumid fallback).
+- Named Workspaces:
+  Multiple layout files (workspaces/<slug>.json), switcher UI, and destructive
+  close-existing-windows restore are deferred to Phase 3.
+- Virtual Desktops:
+  Public IVirtualDesktopManager cannot enumerate/create desktops and returns
+  E_ACCESSDENIED when moving other processes' HWNDs; undocumented ImmersiveShell
+  COM breaks across Windows 11 builds (26200). Phase 1 captures only the current
+  desktop (DWMWA_CLOAKED excludes other desktops).
+- Elevated / Admin Apps:
+  Medium-integrity HKCU\...\Run tray process handles PROCESS_VM_READ
+  (ERROR_ACCESS_DENIED) gracefully on capture (CommandLine = null) and skips
+  UIPI-blocked SetWindowPlacement on High-Integrity windows; elevated
+  helper/Task Scheduler option is deferred to Phase 3.
