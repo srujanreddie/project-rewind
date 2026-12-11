@@ -1,13 +1,15 @@
 <div align="center">
   <img src="assets/logo.png" alt="Project Rewind Logo" width="108" height="108" />
   <h1>Project Rewind</h1>
-  <p><strong>A lightweight, DPAPI-encrypted Windows 10/11 session manager for desktop apps, File Explorer, and browsers.</strong></p>
+  <p><strong>A local-first, privacy-shielded Windows 10/11 personal workflow recall engine &amp; session manager (.NET 10 + SQLite WAL/FTS5 + MV3).</strong></p>
 
   <p>
+    <img src="https://img.shields.io/badge/Version-v2.0.0-2563eb?style=flat-square" alt="Version v2.0.0" />
     <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-000000?style=flat-square&logo=windows" alt="Platform" />
     <img src="https://img.shields.io/badge/.NET-10.0%20WinForms-111111?style=flat-square&logo=dotnet" alt=".NET 10" />
+    <img src="https://img.shields.io/badge/Storage-SQLite%20WAL%20%2B%20FTS5%20%2B%20DPAPI-0f766e?style=flat-square" alt="Storage" />
     <img src="https://img.shields.io/badge/Browser-Chrome%20%26%20Edge%20MV3-222222?style=flat-square&logo=googlechrome" alt="Browser Extension" />
-    <img src="https://img.shields.io/badge/Tests-45%20Passing-2ea44f?style=flat-square" alt="Tests Passing" />
+    <img src="https://img.shields.io/badge/Tests-63%20Passing-2ea44f?style=flat-square" alt="Tests Passing" />
     <img src="https://img.shields.io/badge/License-MIT-444444?style=flat-square" alt="License MIT" />
   </p>
 </div>
@@ -16,89 +18,125 @@
 
 ## Overview
 
-**Project Rewind** captures your active Windows desktop workspace—running Win32 & Store/UWP apps, File Explorer folders, and Chrome/Edge/Firefox sessions—and restores them cleanly to their exact monitor bounds after a reboot, crash, or workspace switch.
+**Project Rewind v2.0** upgrades the lightweight Windows session manager into a complete, **100% local-only workflow recall engine** pairing a dark-mode `.NET 10` WinForms desktop daemon (`ProjectRewind.App.exe`) with an upgraded Manifest V3 browser extension (`ProjectRewind.Extension`).
 
-Built with **zero external NuGet dependencies** in the main desktop app (`net10.0-windows`), direct Win32/COM interop, and **Windows DPAPI (`CurrentUser`)** encryption for all saved session files.
+Every window focus transition, project context, browser tab, pinned moment, recap metric, and search index stays strictly on your machine in `%LOCALAPPDATA%\ProjectRewind\` (`rewind.db` in SQLite WAL + FTS5, plus DPAPI-encrypted `CurrentUser` session files)—with zero cloud uploads or external telemetry.
 
-## Key Features
+## What's Included in v2.0.0
 
-- **Interactive Desktop UI + System Tray** — Full WinForms workspace manager (`MainForm`) with selective item checkboxes, live preview refresh, named workspaces, and optional minimize-to-tray behavior.
-- **Optional Auto-Save & Rolling 30-Snapshot History** — Toggleable auto-save (`10s`, `20s`, `30s`, `1m`, `5m`) backed by `%LOCALAPPDATA%\ProjectRewind\autosaves\` (retains up to 30 recent snapshots while keeping manual Named Workspaces indefinitely).
-- **Pre-Restart & `<300ms` Shutdown Protection** — Uses a hidden top-level `NativeWindow` listening to `WM_QUERYENDSESSION` / `WM_ENDSESSION` (`SetProcessShutdownParameters(0x3FF, 0)`) to persist your latest layout before Windows closes apps.
-- **Encrypted Storage (`DPAPI`)** — Atomically writes `snapshot.json`, `pending-restore.json`, autosaves, and named workspaces using Win32 `CryptProtectData` / `CryptUnprotectData` (`CurrentUser` scope).
-- **Multi-Monitor & DPI-Aware Placement** — Per-Monitor V2 DPI aware (`DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2`); converts `WINDOWPLACEMENT` workspace coordinates and clamps disconnected-monitor bounds safely onto active work areas.
-- **UWP / Store Apps & In-App State Recovery** — Resolves `ApplicationFrameHost.exe` child AUMIDs (`IApplicationActivationManager`), Windows 11 `WindowsApps` aliases, VS Code/Cursor/Windsurf/Antigravity workspaces (`storage.json`), VLC timestamps, and Windows Recent Items (`.lnk` via `IShellLinkW`).
-- **Chrome, Edge & Firefox Browser Support** —
-  - **Chrome & Edge (MV3 Extension):** Captures/restores window bounds (in Chromium DIP space via `chrome.system.display`), tabs, pinned state, and per-tab `scrollX`/`scrollY` over a `CurrentUserOnly` Named Pipe Native Messaging bridge.
-  - **Firefox:** Reads `recovery.jsonlz4` (`mozLz40`) session tabs automatically.
+### Search, Timeline & Pinned Moments
+- **Interactive Virtualized Timeline Scrubber** — Docked at the bottom of the dark-mode UI (`24h` / `1h` / `15m` zoom via buttons or mouse wheel), loads one 24-hour bucket at a time, displays category-colored activity tracks & idle gaps, supports keyboard stepping (`Left`/`Right`, `Shift+Arrows` 15m, `Home`/`End`), Date Picker navigation, and `25 ms` playhead preview debounce.
+- **Natural Language & Typo-Tolerant Search** — Pre-parses temporal/intent phrases (`"Tuesday afternoon PDF"`, `"yesterday morning GitHub repo"`, `"last 2 hours VS Code"`, `"is:pinned"`) before querying `recall_fts` with BM25 ranking and a bounded Levenshtein typo fallback (benchmarked `< 150 ms` on 50,000 rows), with one-click **Jump to Timeline** and **Restore Selected**.
+- **Pinned Moments (`Ctrl+Shift+M`)** — System-wide Win32 hotkey (`RegisterHotKey`) captures active window + open browser tabs atomically into an always-on-top dark overlay with instant focus and `#tag` extraction, rendering orange markers on the timeline.
+
+### Browser Sync, Context Engine & Workspace Restore
+- **Automatic Context Clustering (`±90s` + `10m` Merge)** — `ContextClusterEngine` automatically links browser research tabs within `±90s` of active desktop editors/tools (`VS Code`, `Visual Studio`, `SumatraPDF`, `Terminal`, etc.) into named Context Clusters and merges returns to the same project within 10 minutes.
+- **Upgraded MV3 Extension (`popup.html`, `options.html`, Tab Groups)** — Includes a dark toolbar popup (live connection badge, pause toggle, quick pin, open desktop app), domain/title blocklist options page, `chrome.storage.local` **500-event offline queue** with exponential backoff replay, and `RESTORE_WORKSPACE` with **Chrome Tab Groups (`Rewind - [Timestamp]`)**.
+- **One-Click Workspace Restore & Pre-Restore Drawer** — Relaunches non-running desktop apps safely (preserving UWP AUMIDs, VS Code workspaces, VLC timestamps, File Explorer folders, and `SetWindowPlacement` multi-monitor clamping), and displays a checklist confirmation modal before reopening heavy sessions (`> 8` tabs or `> 2` desktop apps).
+
+### Privacy, Performance & Storage Management
+- **Smart Auto-Pause & Noise Filtering** — Uses low-overhead `SetWinEventHook` (`EVENT_SYSTEM_FOREGROUND` / `EVENT_OBJECT_NAMECHANGE`), `WTSRegisterSessionNotification` lock detection, and `GetLastInputInfo` 3-minute idle suspension. Strips tracking query params (`utm_*`, `fbclid`, `gclid`, `ref`), ignores `newtab`/`about:blank`/`Task Switching`, and filters `< 3s` tab/window flickers via a configurable `1–10s` dwell debouncer.
+- **Incognito Shield & Privacy Blocklist (`AUTO_PAUSED`)** — Drops Incognito/InPrivate events inside the extension and auto-pauses (`0` rows logged) whenever a password manager (`Bitwarden.exe`, `1Password.exe`, `KeePass.exe`, `KeePassXC.exe`), `/login|/signin|/checkout|accounts\.google\.com`, banking domain, or custom regex rule matches.
+- **Global Pause Hotkey (`Ctrl+Shift+P`) & Tray Controls** — Instant toggle between `ACTIVE` and `MANUALLY_PAUSED` (plus timed `15 mins` / `1 hour` pauses) synced cleanly to the browser toolbar badge (`AUTO` / `PAUS`).
+- **Storage Cap & Compression Pipeline** — Hourly background pruner enforces retention (`7`, `14`, `30`, `90` days, or `Unlimited`; preserving Pinned Moments by default) and `< 90%` of the configurable `500 MB – 50 GB` storage cap (default `5 GB`) with `PRAGMA incremental_vacuum`, `ZstdSharp.Port` archival compression, and `SkiaSharp` WebP (`1280px` max width) + `SSIM > 0.97` frame deduplication.
+
+### Summaries & Exports
+- **Daily Recap Dashboard** — Computes and caches (`daily_recaps`) Total Active Time, custom-painted horizontal bar charts for Top Desktop Apps & Top 10 Domains, Context Clusters, Key Pages Visited, and Pinned Moments with direct cluster jump.
+- **Scoped Markdown & Lossless JSON (`v2.0`) Exporter** — Export by Date Range, Context Cluster, Search Results, or Pinned Moments with privacy toggles (`Include Raw URLs`, `Dwell Times`, `Desktop Apps`) into clean `.md` (Obsidian/Notion/GitHub) or `schema_version: "2.0"` `.json`.
+
+## Keyboard Shortcuts
+
+| Shortcut | Scope | Action |
+| :--- | :--- | :--- |
+| `Ctrl+Shift+M` | System-wide (Global) | Open floating **Pin Moment** overlay & capture active context |
+| `Ctrl+Shift+P` | System-wide (Global) | Toggle **Manual Pause / Resume** (`PAUSE_STATE` syncs to browser badge) |
+| `Left` / `Right` | Timeline Scrubber | Step backward / forward by 1 snapshot |
+| `Shift+Left` / `Shift+Right` | Timeline Scrubber | Step backward / forward by 15 minutes |
+| `Home` / `End` | Timeline Scrubber | Jump to first / last snapshot of the selected date |
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    UI["MainForm + TrayAppContext"] --> WC["WindowCapture (Win32 + UWP + PEB)"]
-    UI --> EC["ExplorerCapture (STA IShellWindows)"]
-    UI --> BB["BrowserBridgeServer (NamedPipe)"]
-    WC --> IAR["InAppStateResolver (VS Code / Recent / VLC)"]
-    BB <-->|"stdio <-> NamedPipe"| MV3["ProjectRewind.Extension (MV3)"]
-    UI --> SS["SnapshotStore (DPAPI + Atomic Replace)"]
-    UI --> SR["SessionRestorer (Monitor Clamp + IApplicationActivationManager)"]
+    UI["MainForm (Dark Mode) + TimelineScrubber + TrayAppContext"] --> TM["TelemetryMonitor (SetWinEventHook + Idle + WTS Lock)"]
+    TM --> PE["PrivacyEngine (Rules + Incognito + Auto/Manual Pause)"]
+    UI --> SQE["SearchQueryEngine (NL Temporal + FTS5 BM25 + Fuzzy)"]
+    UI --> REC["DailyRecapService & ExportService (.md / JSON v2.0)"]
+    PE --> DB["SqliteRecallStore (WAL + FTS5 + ContextClusterEngine + Zstd)"]
+    UI --> SM["StorageMaintenanceService (Cap Pruner + WebP/SSIM + Zstd)"]
+    UI --> SS["SnapshotStore (DPAPI CurrentUser JSON + 30-History)"]
+    UI --> SR["SessionRestorer (Monitor Clamp + UWP AUMID + App Relaunch)"]
+    UI --> BB["BrowserBridgeServer (NamedPipe CurrentUserOnly v2.0 IPC)"]
+    BB <-->|"stdio <-> NamedPipe"| MV3["ProjectRewind.Extension (Popup, Options, 500-Event Offline Queue, Tab Groups)"]
 ```
 
 ## Project Structure
 
 ```text
 ProjectRewind.slnx
-├── src/ProjectRewind.App/           # Desktop app (zero NuGet packages, net10.0-windows)
-│   ├── Program.cs                   # Native Messaging hook, DPI init, single-instance mutex
-│   ├── MainForm.cs                  # Interactive UI, workspaces, preview checkboxes, settings
-│   ├── TrayAppContext.cs            # Tray icon, timer, shutdown window, restore orchestration
-│   ├── WindowCapture.cs             # EnumWindows, DWMWA_CLOAKED, PEB cmdline, UWP child AUMID
-│   ├── ExplorerCapture.cs           # Persistent STA COM IShellWindows reader
-│   ├── InAppStateResolver.cs        # VS Code storage.json, VLC MRL, Recent .lnk resolution
-│   ├── BrowserBridge.cs             # Native Messaging stdio relay + CurrentUserOnly Named Pipe
-│   ├── FirefoxSessionReader.cs      # Native mozLz40 decompressor for Firefox sessions
-│   ├── SessionRestorer.cs           # Parallel restore, monitor clamping, SetWindowPlacement
-│   ├── SnapshotStore.cs             # DPAPI encryption, canonical hash dedup, 30-history pruning
-│   ├── SettingsStore.cs             # Atomic settings persistence (%LOCALAPPDATA%\ProjectRewind)
-│   ├── NativeMethods.cs             # Explicit P/Invoke & COM interop declarations
-│   ├── Models.cs                    # Immutable snapshot, workspace, and bridge records
-│   └── app.ico                      # Multi-size monochrome icon (16/32/48/256)
-├── ProjectRewind.Extension/         # Zero-build Chrome/Edge MV3 extension
-│   ├── manifest.json
-│   └── background.js
-└── tests/ProjectRewind.Tests/       # xUnit test suite (45 tests)
+├── src/ProjectRewind.App/               # Desktop app (net10.0-windows, Microsoft.Data.Sqlite, SkiaSharp, ZstdSharp.Port)
+│   ├── Program.cs                       # Native Messaging relay, Per-Monitor V2 DPI, single-instance mutex
+│   ├── MainForm.cs                      # High-contrast dark-mode dashboard, search bar, workspace/cluster preview
+│   ├── TrayAppContext.cs                # System tray menu, global Ctrl+Shift+P/M hotkeys, WTS lock, shutdown monitor
+│   ├── TimelineScrubberControl.cs       # Virtualized 24h/1h/15m scrubber, heatmap, orange pin markers, 25ms debounce
+│   ├── PinMomentOverlayForm.cs          # Always-on-top quick-note & #tag pin capture overlay
+│   ├── SearchQueryEngine.cs             # Deterministic temporal/entity parser, BM25 FTS5 & Levenshtein fuzzy search
+│   ├── ContextClusterEngine.cs          # ±90s desktop/browser co-occurrence & 10-minute project return merge
+│   ├── TelemetryMonitor.cs              # Win32 foreground/title hooks, 1-10s dwell debouncer, 3m idle tracker
+│   ├── PrivacyEngine.cs & PrivacyRulesForm.cs  # Regex/app blocklist CRUD & ACTIVE/AUTO_PAUSED/MANUALLY_PAUSED FSM
+│   ├── UrlNormalizer.cs                 # Tracking parameter stripping & noise URL exclusion
+│   ├── SqliteRecallStore.cs             # WAL + FTS5 triggers, v1->v3 migrations, clusters, recaps, FIFO pruner
+│   ├── StorageMaintenanceService.cs     # Hourly disk-cap pruner, Zstd payload archival, WebP + SSIM dedup
+│   ├── DailyRecapService.cs & DailyRecapForm.cs  # Daily metrics rollup cache & bar-chart dashboard
+│   ├── ExportService.cs & ExportModalForm.cs     # Scoped Markdown & lossless JSON 2.0 exporter
+│   ├── StorageSettingsForm.cs           # 500MB-50GB cap slider & retention policy controls
+│   ├── WorkspaceRestoreDialog.cs        # Pre-Restore Confirmation drawer (>8 tabs or >2 desktop apps)
+│   ├── WindowCapture.cs & ExplorerCapture.cs & InAppStateResolver.cs & FirefoxSessionReader.cs
+│   ├── BrowserBridge.cs & SessionRestorer.cs & SnapshotStore.cs & SettingsStore.cs
+│   └── NativeMethods.cs & Models.cs & app.ico
+├── ProjectRewind.Extension/             # Chromium MV3 extension
+│   ├── manifest.json                    # Permissions: tabs, tabGroups, scripting, nativeMessaging, alarms, system.display, storage
+│   ├── background.js                    # v2.0 IPC, 500-event offline queue, exponential backoff, Tab Groups
+│   ├── popup.html & popup.js            # Connection badge, pause toggle, quick pin, open desktop app
+│   ├── options.html & options.js        # Domain & title regex blocklist editor synced to desktop SQLite
+│   └── icons/                           # 16px, 48px, and 128px monochrome icons
+├── installer/
+│   └── ProjectRewind.iss                # Inno Setup 6 x64 installer template + Native Messaging registry setup
+└── tests/ProjectRewind.Tests/           # xUnit suite (63 tests across Phases 0–4 + 50k search benchmark)
 ```
 
 ## Quick Start
 
 ### Option 1 — Portable Release (End Users, No `.NET` Install Needed)
-1. Download `ProjectRewind-win-x64.zip` from [Releases](../../releases).
-2. Extract the archive to a permanent folder and run `ProjectRewind.App.exe`.
-3. *(Optional)* Click **Setup Browser Extension...** in the app and load `ProjectRewind.Extension/` as an unpacked extension in `chrome://extensions` or `edge://extensions`.
+1. Download **`ProjectRewind-v2.0.0-win-x64.zip`** (or standalone **`ProjectRewind.App.exe`**) from [Releases](../../releases/tag/v2.0.0).
+2. Extract to a permanent folder and run `ProjectRewind.App.exe`.
+3. *(Optional Browser Sync)* Click **Browser Extension...**, open `chrome://extensions` or `edge://extensions`, turn ON **Developer mode**, and load the extracted `ProjectRewind.Extension/` folder.
 
-### Option 2 — Build & Test from Source (Developers)
+### Option 2 — Build, Test & Package from Source (Developers)
 
-**Prerequisites:** Windows 10/11 (x64) and [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0).
+**Prerequisites:** Windows 10/11 (x64), [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), and *(optional for installer)* [Inno Setup 6](https://jrsoftware.org/isinfo.php).
 
 ```powershell
-# Clone and run unit tests
+# Clone and run full test suite (63 tests including 50k-row latency check)
 git clone https://github.com/srujanreddie/project-rewind.git
 cd project-rewind
 dotnet test tests/ProjectRewind.Tests/ProjectRewind.Tests.csproj -c Release
 
-# Run the desktop app
+# Run desktop app from source
 dotnet run --project src/ProjectRewind.App/ProjectRewind.App.csproj -c Release
 
-# Publish a self-contained single-file executable
-dotnet publish src/ProjectRewind.App/ProjectRewind.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish/portable
+# Publish compressed self-contained single-file executable (~58 MB)
+dotnet publish src/ProjectRewind.App/ProjectRewind.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=None -p:DebugSymbols=false -o publish/win-x64
+
+# Optional: build Windows installer via Inno Setup 6
+iscc installer\ProjectRewind.iss
 ```
 
 ## Known Windows OS Boundaries
 
-- **Private In-Memory App State:** External tools cannot snapshot private RAM inside arbitrary apps (unsaved Notepad drawings/text, Discord active channel, Spotify playback state). Built-in app session restore or Windows Hibernate (`shutdown /h`) covers full RAM state.
-- **Elevated (Admin) Windows:** Running as a standard Medium-integrity user process respects Windows UIPI; command lines and repositioning of High-integrity admin windows are skipped gracefully without failing capture or restore.
-- **Virtual Desktops:** Captures the active virtual desktop (`DWMWA_CLOAKED` filters off-desktop windows) without relying on undocumented `ImmersiveShell` COM internals.
+- **Private In-Memory App State:** External tools cannot snapshot private RAM inside arbitrary apps (unsaved in-memory buffers, audio playback state, or logged-in ephemeral views). Built-in app session restore or Windows Hibernate (`shutdown /h`) covers raw RAM state.
+- **Elevated (Admin) Windows:** Running at standard Medium integrity respects Windows UIPI; command lines and placement changes for High-integrity admin windows are skipped gracefully.
+- **Virtual Desktops:** Captures the active virtual desktop cleanly (`DWMWA_CLOAKED` filters inactive desktop windows).
 
 ## License
 
