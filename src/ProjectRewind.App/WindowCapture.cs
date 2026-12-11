@@ -51,7 +51,38 @@ internal static class WindowCapture
             return "edge";
         }
 
+        if (string.Equals(fileName, "brave.exe", StringComparison.OrdinalIgnoreCase))
+        {
+            return "brave";
+        }
+
+        if (string.Equals(fileName, "vivaldi.exe", StringComparison.OrdinalIgnoreCase))
+        {
+            return "vivaldi";
+        }
+
+        if (string.Equals(fileName, "opera.exe", StringComparison.OrdinalIgnoreCase))
+        {
+            return "opera";
+        }
+
         return null;
+    }
+
+    internal static bool IsChromiumBrowserExecutable(string? executablePathOrName)
+    {
+        if (string.IsNullOrWhiteSpace(executablePathOrName))
+        {
+            return false;
+        }
+
+        string fileName = Path.GetFileName(executablePathOrName);
+        return string.Equals(fileName, "chrome.exe", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(fileName, "msedge.exe", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(fileName, "brave.exe", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(fileName, "vivaldi.exe", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(fileName, "opera.exe", StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(fileName, "arc.exe", StringComparison.OrdinalIgnoreCase);
     }
 
     internal static bool IsExcludedProcessName(string? executablePathOrName)
@@ -345,11 +376,17 @@ internal static class WindowCapture
         return monitors;
     }
 
-    internal static List<CapturedWindow> CaptureWindows(Func<string, bool>? isBridgeBrowserOwned = null)
+    internal static List<CapturedWindow> CaptureWindows(
+        Func<string, bool>? isBridgeBrowserOwned = null,
+        bool resolveExternalAppState = true,
+        bool allowDiskRecentScan = true)
     {
         var results = new List<CapturedWindow>();
         uint currentPid = (uint)Environment.ProcessId;
         var classBuf = new char[256];
+        IReadOnlyList<RecentEntry> recentEntries = resolveExternalAppState
+            ? InAppStateResolver.LoadRecentEntries(allowDiskScan: allowDiskRecentScan)
+            : Array.Empty<RecentEntry>();
 
         NativeMethods.EnumWindows((nint hwnd, nint lParam) =>
         {
@@ -438,13 +475,20 @@ internal static class WindowCapture
                     return true;
                 }
 
+                string targetExe = childExePath ?? exePath;
+                string? frameTitle = TryGetWindowTitle(hwnd);
+                string? frameArgs = resolveExternalAppState
+                    ? InAppStateResolver.ResolveMissingArguments(targetExe, frameTitle, null, recentEntries: recentEntries)
+                    : null;
+
                 results.Add(new CapturedWindow(
-                    childExePath ?? exePath,
-                    Arguments: null,
+                    targetExe,
+                    Arguments: frameArgs,
                     CommandLineUnavailable: false,
                     Aumid: childAumid,
                     frameBounds,
-                    frameShowCmd)
+                    frameShowCmd,
+                    frameTitle)
                 {
                     Hwnd = hwnd
                 });
@@ -458,14 +502,20 @@ internal static class WindowCapture
 
             string? commandLine = TryReadProcessCommandLine(pid, out bool accessDenied);
             string? args = accessDenied ? null : SanitizeCapturedArguments(ExtractArguments(commandLine, exePath));
+            string? windowTitle = TryGetWindowTitle(hwnd);
+            if (resolveExternalAppState)
+            {
+                args = InAppStateResolver.ResolveMissingArguments(exePath, windowTitle, args, recentEntries: recentEntries);
+            }
 
             results.Add(new CapturedWindow(
                 exePath,
                 args,
-                accessDenied,
+                accessDenied && args is null,
                 aumid,
                 normalBounds,
-                showCmd)
+                showCmd,
+                windowTitle)
             {
                 Hwnd = hwnd
             });
@@ -497,6 +547,24 @@ internal static class WindowCapture
         }, 0);
 
         return found;
+    }
+
+    internal static string? TryGetWindowTitle(nint hwnd)
+    {
+        if (hwnd == 0)
+        {
+            return null;
+        }
+
+        int len = NativeMethods.GetWindowTextLength(hwnd);
+        if (len <= 0)
+        {
+            return null;
+        }
+
+        char[] buf = new char[Math.Min(len + 1, 2048)];
+        int copied = NativeMethods.GetWindowText(hwnd, buf, buf.Length);
+        return copied > 0 ? new string(buf, 0, copied).Trim() : null;
     }
 
     private static bool TryResolveFrameHostChild(

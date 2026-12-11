@@ -225,6 +225,16 @@ public sealed class WindowFilterTests
             runningExplorers: [],
             isBridgeBrowserOwned: browser => browser == "chrome");
         Assert.Equal([brave, firefox], fromPredicate);
+
+        var firefoxSession = new CapturedBrowserSession(
+            "firefox",
+            [new CapturedBrowserWindow(0, 0, 1000, 700, "normal", [new CapturedBrowserTab(0, "https://mozilla.org", true, false, 0, 0)])]);
+        var snapOwnedByFirefoxSession = snapOwnedBySnapshot with { Browsers = [chromeBridgeSession, firefoxSession] };
+        (IReadOnlyList<CapturedWindow> withFirefoxOwned, _, _) = SessionRestorer.ComputePendingLaunches(
+            snapOwnedByFirefoxSession,
+            runningWindows: [],
+            runningExplorers: []);
+        Assert.Equal([brave], withFirefoxOwned);
     }
 
     [Theory]

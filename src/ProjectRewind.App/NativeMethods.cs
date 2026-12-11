@@ -50,6 +50,23 @@ internal static class NativeMethods
 
     internal const uint CryptProtectUiForbidden = 0x1;
 
+    internal const uint StgmRead = 0x00000000;
+    internal const uint SlgpRawPath = 0x4;
+    internal static readonly Guid ClsidShellLink = new("00021401-0000-0000-C000-000000000046");
+
+    [ComImport]
+    [Guid("000214F9-0000-0000-C000-000000000046")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IShellLinkW
+    {
+        [PreserveSig]
+        int GetPath(
+            nint pszFile,
+            int cch,
+            nint pfd,
+            uint fFlags);
+    }
+
     [ComImport]
     [Guid("2E941141-7F97-4756-BA1D-9DECDE894A3D")]
     [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -155,6 +172,12 @@ internal static class NativeMethods
 
     [DllImport("user32.dll", EntryPoint = "GetClassNameW", CharSet = CharSet.Unicode, SetLastError = true)]
     internal static extern int GetClassName(nint hwnd, [Out] char[] lpClassName, int nMaxCount);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowTextLengthW", SetLastError = true)]
+    internal static extern int GetWindowTextLength(nint hwnd);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowTextW", CharSet = CharSet.Unicode, SetLastError = true)]
+    internal static extern int GetWindowText(nint hwnd, [Out] char[] lpString, int nMaxCount);
 
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW", SetLastError = true)]
     private static extern nint GetWindowLongPtr64(nint hwnd, int nIndex);

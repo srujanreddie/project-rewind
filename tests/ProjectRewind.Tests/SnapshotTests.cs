@@ -195,4 +195,108 @@ public sealed class SnapshotTests : IDisposable
         releaseProtect.Set();
         Assert.True(await firstSave);
     }
+
+    [Fact]
+    public void PromoteCurrentToPendingRestore_PreservesPreRestartSessionAcrossAutoSavesUntilCleared()
+    {
+        string snapshotPath = Path.Combine(_tempDir, "snapshot.json");
+        var store = new SnapshotStore(snapshotPath);
+
+        var preRestart = new SessionSnapshot(
+            DateTimeOffset.UtcNow,
+            [new CapturedWindow(@"C:\Tools\pre.exe", "\"C:\\work\\doc.txt\"", false, null, new BoundsRect(0, 0, 800, 600), NativeMethods.SwShowNormal)],
+            []);
+        Assert.True(store.SaveIfChanged(preRestart));
+
+        SessionSnapshot? promoted = store.PromoteCurrentToPendingRestore();
+        Assert.NotNull(promoted);
+        Assert.True(store.HasPendingRestore());
+
+        // Simulate 20s timer saving a different post-login window into snapshot.json.
+        var postLogin = new SessionSnapshot(
+            DateTimeOffset.UtcNow.AddSeconds(25),
+            [new CapturedWindow(@"C:\Tools\new.exe", null, false, null, new BoundsRect(10, 10, 400, 300), NativeMethods.SwShowNormal)],
+            []);
+        Assert.True(store.SaveIfChanged(postLogin));
+
+        Assert.True(store.TryLoadPendingRestore(out SessionSnapshot? pendingLoaded, out string? error));
+        Assert.Null(error);
+        Assert.NotNull(pendingLoaded);
+        Assert.Equal(preRestart.Windows, pendingLoaded.Windows);
+
+        store.ClearPendingRestore();
+        Assert.False(store.HasPendingRestore());
+    }
+
+    [Fact]
+    public void TryLoad_NormalizesNullCollectionsAndNullEntriesInSnapshotPayload()
+    {
+        Directory.CreateDirectory(_tempDir);
+        string snapshotPath = Path.Combine(_tempDir, "snapshot.json");
+        var store = new SnapshotStore(snapshotPath, static b => b, static b => b);
+
+        byte[] rawJson = Encoding.UTF8.GetBytes("""
+            {
+              "capturedAtUtc": "2026-12-11T12:00:00Z",
+              "windows": null,
+              "explorerWindows": null,
+              "browsers": [
+                { "browser": "chrome", "windows": null },
+                { "browser": "", "windows": [] }
+              ]
+            }
+            """);
+
+        var envelope = new SnapshotEnvelope(
+            Version: 1,
+            Encrypted: true,
+            Protection: "DPAPI-CurrentUser",
+            CapturedAtUtc: DateTimeOffset.UtcNow,
+            Payload: Convert.ToBase64String(rawJson));
+        File.WriteAllText(snapshotPath, JsonSerializer.Serialize(envelope, new JsonSerializerOptions
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+        }));
+
+        Assert.True(store.TryLoad(out SessionSnapshot? loaded, out string? error));
+        Assert.Null(error);
+        Assert.NotNull(loaded);
+        Assert.Empty(loaded.Windows);
+        Assert.Empty(loaded.ExplorerWindows);
+        Assert.Null(loaded.Browsers);
+    }
+
+    [Fact]
+    public void AutoSaveHistory_KeepsAtMost30SnapshotsAndPreservesNamedWorkspaces()
+    {
+        string snapshotPath = Path.Combine(_tempDir, "snapshot.json");
+        var store = new SnapshotStore(snapshotPath);
+
+        var namedSnap = new SessionSnapshot(
+            DateTimeOffset.UtcNow,
+            [new CapturedWindow(@"C:\Tools\named.exe", null, false, null, new BoundsRect(0, 0, 500, 400), NativeMethods.SwShowNormal)],
+            []);
+        NamedWorkspace savedWorkspace = store.SaveWorkspace("KeepMe", namedSnap);
+
+        DateTimeOffset start = new(2026, 12, 12, 1, 0, 0, TimeSpan.Zero);
+        for (int i = 1; i <= 35; i++)
+        {
+            var snap = new SessionSnapshot(
+                start.AddSeconds(i),
+                [new CapturedWindow($@"C:\Tools\app{i}.exe", null, false, null, new BoundsRect(i, i, 400, 300), NativeMethods.SwShowNormal)],
+                []);
+            Assert.True(store.SaveIfChanged(snap));
+        }
+
+        IReadOnlyList<AutoSaveHistoryEntry> history = store.ListAutoSaveHistory();
+        Assert.Equal(SnapshotStore.MaxAutoSaveHistoryCount, history.Count);
+        Assert.Equal(30, Directory.GetFiles(store.AutoSavesDirectory, "*.json").Length);
+        Assert.Equal(@"C:\Tools\app35.exe", history[0].Snapshot.Windows[0].ExecutablePath);
+        Assert.Equal(@"C:\Tools\app6.exe", history[^1].Snapshot.Windows[0].ExecutablePath);
+
+        IReadOnlyList<NamedWorkspace> workspaces = store.ListWorkspaces();
+        Assert.Single(workspaces);
+        Assert.Equal(savedWorkspace.Id, workspaces[0].Id);
+        Assert.Equal("KeepMe", workspaces[0].Name);
+    }
 }

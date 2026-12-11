@@ -161,8 +161,20 @@ internal static class SessionRestorer
     {
         int skipped = 0;
 
-        bool IsOwnedBridgeBrowser(string? executablePath)
+        bool IsOwnedBrowserSession(string? executablePath)
         {
+            if (string.IsNullOrWhiteSpace(executablePath))
+            {
+                return false;
+            }
+
+            if (string.Equals(Path.GetFileName(executablePath), "firefox.exe", StringComparison.OrdinalIgnoreCase))
+            {
+                return snapshot.Browsers?.Any(b =>
+                    string.Equals(b.Browser, "firefox", StringComparison.OrdinalIgnoreCase) &&
+                    b.Windows.Count > 0) == true;
+            }
+
             string? bridgeName = WindowCapture.GetBridgeBrowserName(executablePath);
             if (bridgeName is null)
             {
@@ -182,7 +194,7 @@ internal static class SessionRestorer
         var runningWindowCounts = new Dictionary<(string Identity, string Args), int>();
         foreach (CapturedWindow running in runningWindows)
         {
-            if (IsOwnedBridgeBrowser(running.ExecutablePath))
+            if (IsOwnedBrowserSession(running.ExecutablePath))
             {
                 continue;
             }
@@ -195,7 +207,7 @@ internal static class SessionRestorer
         foreach (CapturedWindow saved in snapshot.Windows)
         {
             if (WindowCapture.IsExcludedProcessName(saved.ExecutablePath) ||
-                IsOwnedBridgeBrowser(saved.ExecutablePath))
+                IsOwnedBrowserSession(saved.ExecutablePath))
             {
                 continue;
             }
@@ -252,6 +264,80 @@ internal static class SessionRestorer
         }
     }
 
+    internal static SessionSnapshot BuildFilteredSnapshot(
+        SessionSnapshot source,
+        IReadOnlySet<int> selectedWindowIndices,
+        IReadOnlySet<int> selectedExplorerIndices,
+        IReadOnlySet<(int BrowserIndex, int WindowIndex, int TabIndex)> selectedBrowserTabs)
+    {
+        var windows = new List<CapturedWindow>();
+        for (int i = 0; i < source.Windows.Count; i++)
+        {
+            if (selectedWindowIndices.Contains(i))
+            {
+                windows.Add(source.Windows[i]);
+            }
+        }
+
+        var explorers = new List<CapturedExplorerWindow>();
+        for (int i = 0; i < source.ExplorerWindows.Count; i++)
+        {
+            if (selectedExplorerIndices.Contains(i))
+            {
+                explorers.Add(source.ExplorerWindows[i]);
+            }
+        }
+
+        List<CapturedBrowserSession>? browsers = null;
+        if (source.Browsers is { Count: > 0 })
+        {
+            var filteredBrowsers = new List<CapturedBrowserSession>();
+            for (int bIdx = 0; bIdx < source.Browsers.Count; bIdx++)
+            {
+                CapturedBrowserSession session = source.Browsers[bIdx];
+                var filteredWindows = new List<CapturedBrowserWindow>();
+
+                for (int wIdx = 0; wIdx < session.Windows.Count; wIdx++)
+                {
+                    CapturedBrowserWindow win = session.Windows[wIdx];
+                    var keptTabs = new List<CapturedBrowserTab>();
+
+                    for (int tIdx = 0; tIdx < win.Tabs.Count; tIdx++)
+                    {
+                        if (selectedBrowserTabs.Contains((bIdx, wIdx, tIdx)))
+                        {
+                            keptTabs.Add(win.Tabs[tIdx] with { Index = keptTabs.Count });
+                        }
+                    }
+
+                    if (keptTabs.Count == 0)
+                    {
+                        continue;
+                    }
+
+                    if (!keptTabs.Any(t => t.Active))
+                    {
+                        keptTabs[0] = keptTabs[0] with { Active = true };
+                    }
+
+                    filteredWindows.Add(win with { Tabs = keptTabs });
+                }
+
+                if (filteredWindows.Count > 0)
+                {
+                    filteredBrowsers.Add(session with { Windows = filteredWindows });
+                }
+            }
+
+            if (filteredBrowsers.Count > 0)
+            {
+                browsers = filteredBrowsers;
+            }
+        }
+
+        return new SessionSnapshot(source.CapturedAtUtc, windows, explorers, browsers);
+    }
+
     internal static async Task<RestoreSummary> RestoreAsync(
         SessionSnapshot snapshot,
         ExplorerCapture explorerCapture,
@@ -266,16 +352,31 @@ internal static class SessionRestorer
             () => Restore(snapshot, explorerCapture, isBridgeBrowserOwned, cancellationToken),
             cancellationToken);
 
-        if (browserBridge is null || snapshot.Browsers is null || snapshot.Browsers.Count == 0)
+        IReadOnlyList<CapturedBrowserSession> allBrowsers = snapshot.Browsers ?? Array.Empty<CapturedBrowserSession>();
+        CapturedBrowserSession[] bridgeBrowsers = allBrowsers
+            .Where(BrowserBridge.IsBrowserRestoreCandidate)
+            .ToArray();
+        CapturedBrowserSession[] firefoxBrowsers = allBrowsers
+            .Where(b => string.Equals(b.Browser, "firefox", StringComparison.OrdinalIgnoreCase) && b.Windows.Count > 0)
+            .ToArray();
+
+        if ((browserBridge is null || bridgeBrowsers.Length == 0) && firefoxBrowsers.Length == 0)
         {
             return await desktopTask.ConfigureAwait(false);
         }
 
-        Task<int> browserTask = browserBridge.RestoreBrowsersAsync(snapshot.Browsers, cancellationToken);
-        await Task.WhenAll(desktopTask, browserTask).ConfigureAwait(false);
+        Task<int> bridgeTask = browserBridge is not null && bridgeBrowsers.Length > 0
+            ? browserBridge.RestoreBrowsersAsync(bridgeBrowsers, cancellationToken)
+            : Task.FromResult(0);
+
+        Task<int> firefoxTask = firefoxBrowsers.Length > 0
+            ? Task.Run(() => RestoreFirefoxSessions(snapshot, firefoxBrowsers, cancellationToken), cancellationToken)
+            : Task.FromResult(0);
+
+        await Task.WhenAll(desktopTask, bridgeTask, firefoxTask).ConfigureAwait(false);
 
         RestoreSummary desktopSummary = await desktopTask.ConfigureAwait(false);
-        int browserWindowsRestored = await browserTask.ConfigureAwait(false);
+        int browserWindowsRestored = (await bridgeTask.ConfigureAwait(false)) + (await firefoxTask.ConfigureAwait(false));
         return desktopSummary with { BrowserWindowsRestored = browserWindowsRestored };
     }
 
@@ -308,12 +409,19 @@ internal static class SessionRestorer
         int explorerRestored = 0;
         int missingOrFailed = 0;
         int repositionSkipped = 0;
+        var restoredChromiumFallbackExes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (CapturedWindow window in windowsToLaunch)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            LaunchTarget? target = ResolveLaunchTarget(window);
+            CapturedWindow effectiveWindow = ApplyChromiumRestoreFallback(window, restoredChromiumFallbackExes, out bool skipDuplicateBlank);
+            if (skipDuplicateBlank)
+            {
+                continue;
+            }
+
+            LaunchTarget? target = ResolveLaunchTarget(effectiveWindow);
             if (target is null)
             {
                 missingOrFailed++;
@@ -424,6 +532,150 @@ internal static class SessionRestorer
             MissingOrFailedSkipped: missingOrFailed,
             RepositionSkippedOrElevated: repositionSkipped);
     }
+
+    internal static CapturedWindow ApplyChromiumRestoreFallback(
+        CapturedWindow window,
+        ISet<string> restoredChromiumFallbackExes,
+        out bool skipDuplicateBlank)
+    {
+        skipDuplicateBlank = false;
+        if (!WindowCapture.IsChromiumBrowserExecutable(window.ExecutablePath) ||
+            !string.IsNullOrWhiteSpace(window.Arguments))
+        {
+            return window;
+        }
+
+        string exeKey = Path.GetFileName(window.ExecutablePath);
+        if (!restoredChromiumFallbackExes.Add(exeKey))
+        {
+            skipDuplicateBlank = true;
+            return window;
+        }
+
+        return window with { Arguments = "--restore-last-session" };
+    }
+
+    private static int RestoreFirefoxSessions(
+        SessionSnapshot snapshot,
+        IReadOnlyList<CapturedBrowserSession> firefoxBrowsers,
+        CancellationToken cancellationToken)
+    {
+        string? firefoxExe = ResolveFirefoxExecutable(snapshot);
+        if (string.IsNullOrWhiteSpace(firefoxExe))
+        {
+            return 0;
+        }
+
+        IReadOnlyList<MonitorWorkArea> monitors = WindowCapture.GetMonitorWorkAreas();
+        int restoredWindows = 0;
+
+        foreach (CapturedBrowserSession session in firefoxBrowsers)
+        {
+            foreach (CapturedBrowserWindow win in session.Windows)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                string[] urls = win.Tabs
+                    .OrderBy(t => t.Index)
+                    .Select(t => t.Url?.Trim() ?? string.Empty)
+                    .Where(IsSafeFirefoxLaunchUrl)
+                    .ToArray();
+
+                if (urls.Length == 0)
+                {
+                    continue;
+                }
+
+                HashSet<nint> beforeHwnds = CaptureCurrentAppHwnds(isBridgeBrowserOwned: null);
+                Process? proc = TryStartProcess(new LaunchTarget(
+                    firefoxExe,
+                    $"-new-window \"{urls[0]}\"",
+                    UseShellExecute: true,
+                    WorkingDirectory: null));
+
+                if (proc is null)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    int pid = GetSafeProcessId(proc);
+                    var dummyTarget = new CapturedWindow(
+                        firefoxExe,
+                        null,
+                        false,
+                        null,
+                        new BoundsRect(win.Left, win.Top, win.Width, win.Height),
+                        FirefoxStateToShowCmd(win.State));
+
+                    nint hwnd = WaitForNewAppWindow(pid, dummyTarget, beforeHwnds, isBridgeBrowserOwned: null, cancellationToken);
+                    if (hwnd != 0)
+                    {
+                        ApplyWindowPlacementWithStabilize(
+                            hwnd,
+                            dummyTarget.NormalBounds,
+                            dummyTarget.ShowCmd,
+                            monitors,
+                            cancellationToken);
+                    }
+
+                    restoredWindows++;
+
+                    for (int i = 1; i < urls.Length; i++)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        using Process? tabProc = TryStartProcess(new LaunchTarget(
+                            firefoxExe,
+                            $"-new-tab \"{urls[i]}\"",
+                            UseShellExecute: true,
+                            WorkingDirectory: null));
+                        Thread.Sleep(150);
+                    }
+                }
+                finally
+                {
+                    proc.Dispose();
+                }
+            }
+        }
+
+        return restoredWindows;
+    }
+
+    private static string? ResolveFirefoxExecutable(SessionSnapshot snapshot)
+    {
+        CapturedWindow? captured = snapshot.Windows.FirstOrDefault(w =>
+            string.Equals(Path.GetFileName(w.ExecutablePath), "firefox.exe", StringComparison.OrdinalIgnoreCase) &&
+            File.Exists(w.ExecutablePath));
+        if (captured is not null)
+        {
+            return captured.ExecutablePath;
+        }
+
+        string[] candidates =
+        [
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Mozilla Firefox", "firefox.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Mozilla Firefox", "firefox.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Mozilla Firefox", "firefox.exe")
+        ];
+
+        return candidates.FirstOrDefault(File.Exists) ?? "firefox.exe";
+    }
+
+    private static bool IsSafeFirefoxLaunchUrl(string url)
+        => !string.IsNullOrWhiteSpace(url) &&
+           (url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+            url.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+            url.StartsWith("file://", StringComparison.OrdinalIgnoreCase));
+
+    private static int FirefoxStateToShowCmd(string? state) =>
+        state?.Trim().ToLowerInvariant() switch
+        {
+            "maximized" => NativeMethods.SwShowMaximized,
+            "minimized" => NativeMethods.SwShowMinimized,
+            _ => NativeMethods.SwShowNormal
+        };
 
     private static (string Identity, string Args) BuildWindowMatchKey(CapturedWindow window)
     {

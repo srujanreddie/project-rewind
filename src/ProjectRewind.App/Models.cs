@@ -22,7 +22,8 @@ internal sealed record CapturedWindow(
     bool CommandLineUnavailable,
     string? Aumid,
     BoundsRect NormalBounds,
-    int ShowCmd)
+    int ShowCmd,
+    string? WindowTitle = null)
 {
     [JsonIgnore]
     public nint Hwnd { get; init; }
@@ -34,10 +35,11 @@ internal sealed record CapturedWindow(
         CommandLineUnavailable == other.CommandLineUnavailable &&
         string.Equals(Aumid, other.Aumid, StringComparison.Ordinal) &&
         EqualityComparer<BoundsRect>.Default.Equals(NormalBounds, other.NormalBounds) &&
-        ShowCmd == other.ShowCmd;
+        ShowCmd == other.ShowCmd &&
+        string.Equals(WindowTitle, other.WindowTitle, StringComparison.Ordinal);
 
     public override int GetHashCode() =>
-        HashCode.Combine(ExecutablePath, Arguments, CommandLineUnavailable, Aumid, NormalBounds, ShowCmd);
+        HashCode.Combine(ExecutablePath, Arguments, CommandLineUnavailable, Aumid, NormalBounds, ShowCmd, WindowTitle);
 }
 
 internal sealed record CapturedExplorerWindow(
@@ -134,6 +136,24 @@ internal sealed record SnapshotEnvelope(
     string Protection,
     DateTimeOffset CapturedAtUtc,
     string Payload);
+
+internal sealed record AppSettings(
+    bool AutoSaveEnabled = true,
+    int AutoSaveIntervalSeconds = 10,
+    bool MinimizeToTrayOnClose = true);
+
+internal sealed record WorkspacePayload(
+    string Name,
+    SessionSnapshot Snapshot);
+
+internal sealed record NamedWorkspace(
+    string Id,
+    string Name,
+    SessionSnapshot Snapshot);
+
+internal sealed record AutoSaveHistoryEntry(
+    string Id,
+    SessionSnapshot Snapshot);
 
 internal sealed record WindowCandidate(
     uint ProcessId,

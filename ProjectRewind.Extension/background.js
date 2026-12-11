@@ -2,7 +2,35 @@
 
 const HOST_NAME = "com.projectrewind.host";
 const PROTOCOL_VERSION = 1;
-const BROWSER = navigator.userAgent.includes("Edg/") ? "edge" : "chrome";
+let detectedBrowser = null;
+
+async function getBrowserName() {
+  if (detectedBrowser) {
+    return detectedBrowser;
+  }
+  try {
+    if (navigator.brave && typeof navigator.brave.isBrave === "function") {
+      if (await navigator.brave.isBrave()) {
+        detectedBrowser = "brave";
+        return detectedBrowser;
+      }
+    }
+  } catch {
+    // Ignore probe errors
+  }
+
+  const ua = navigator.userAgent || "";
+  if (ua.includes("Edg/")) {
+    detectedBrowser = "edge";
+  } else if (ua.includes("OPR/")) {
+    detectedBrowser = "opera";
+  } else if (ua.includes("Vivaldi/")) {
+    detectedBrowser = "vivaldi";
+  } else {
+    detectedBrowser = "chrome";
+  }
+  return detectedBrowser;
+}
 
 const KEEPALIVE_ALARM = "projectrewind-keepalive";
 const SCROLL_CAPTURE_TIMEOUT_MS = 500;
@@ -119,11 +147,16 @@ function connect() {
     scheduleReconnect();
   });
 
-  send({
-    type: "hello",
-    browser: BROWSER,
-    protocolVersion: PROTOCOL_VERSION
-  });
+  void (async () => {
+    const browser = await getBrowserName();
+    if (port === nextPort) {
+      send({
+        type: "hello",
+        browser,
+        protocolVersion: PROTOCOL_VERSION
+      });
+    }
+  })();
 }
 
 async function handleMessage(msg) {
@@ -229,17 +262,19 @@ async function handleCapture(reqId) {
         })
     );
 
+    const browser = await getBrowserName();
     send({
       type: "capture_result",
       reqId,
-      browser: BROWSER,
+      browser,
       windows
     });
   } catch {
+    const browser = await getBrowserName();
     send({
       type: "capture_result",
       reqId,
-      browser: BROWSER,
+      browser,
       windows: []
     });
   }

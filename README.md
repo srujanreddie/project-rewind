@@ -1,36 +1,34 @@
 # Project Rewind
 
-A lightweight Windows 11 system-tray utility (`.NET 10`, `net10.0-windows`) that automatically remembers your open desktop apps, File Explorer folders, and Chrome/Edge browser sessions, then restores them to their exact monitor positions.
+A lightweight Windows 11 desktop & system-tray session manager (`.NET 10`, `net10.0-windows`) that automatically remembers your open desktop apps (including active files/workspaces), File Explorer folders, and browser tabs/scroll positions, lets you organize named workspaces, and restores them on demand or after login.
 
 ## Features
 
-- **Automatic Background Capture:** Polls open application windows, File Explorer folder windows, and connected browser sessions every 20 seconds, skipping disk writes when nothing has changed.
+- **Interactive Desktop Window + System Tray (`MainForm` + `NotifyIcon`):** Launches into a full taskbar/Alt+Tab window with live session inspection, selective checkbox restore, named workspace management, auto-save interval settings, and optional **Minimize to Tray on Close**.
+- **Configurable Auto-Save (`settings.json`):** Polls open windows, Explorer folders, and connected browsers every **10 seconds** by default (`10s` / `20s` / `30s` / `1m` / `5m` or paused), writing only to the automatic recovery slot (`snapshot.json`) without overwriting your named workspaces.
+- **Named Workspaces (`workspaces\`):** Save, rename, restore, and delete named workspaces (e.g., `Work`, `Study`, `Coding`), stored DPAPI-encrypted under `%LOCALAPPDATA%\ProjectRewind\workspaces\`.
+- **Open-File & Workspace Resolution (`InAppStateResolver`):** Automatically resolves open documents from window titles and Windows `Recent` shortcuts (Word, Excel, PowerPoint, PDFs, Notepad, Notepad++), VS Code / Cursor / Windsurf / VSCodium / Antigravity workspaces from `storage.json`, and VLC media files + playback timestamps (`--start-time`).
+- **Pre-Restart Session Protection:** Preserves your pre-restart snapshot (`pending-restore.json`) on startup so background saves after login don't overwrite what you had open before rebooting.
 - **Fast Shutdown Save:** Listens for Windows shutdown/logoff (`WM_QUERYENDSESSION` / `WM_ENDSESSION`) and saves your session in `<300ms`.
-- **Encrypted Local Storage:** Saves `%LOCALAPPDATA%\ProjectRewind\snapshot.json` encrypted with Windows DPAPI (`CurrentUser` scope) using atomic file replacement.
+- **Encrypted Local Storage:** Saves `%LOCALAPPDATA%\ProjectRewind\snapshot.json` and workspaces encrypted with Windows DPAPI (`CurrentUser` scope) using atomic file replacement.
 - **Monitor-Aware Restore:** Relaunches apps and File Explorer folders, avoids duplicating already-open folders/apps, and clamps window bounds onto active monitor work areas if displays were disconnected or rearranged.
-- **Chrome & Edge Browser Bridge (Phase 2):** Captures and restores non-incognito browser window bounds/states, tabs, pinned state, and per-tab scroll positions (`scrollX`/`scrollY`) over Windows Native Messaging without duplicating windows.
-- **Minimal 5-Item Tray Menu:**
-  - **Save Snapshot Now** — Captures and saves immediately with a summary balloon.
-  - **Restore Last Session** — Reopens saved apps, folders, and browser windows and reports counts.
-  - **Open Snapshot Folder** — Opens `%LOCALAPPDATA%\ProjectRewind` in Explorer.
-  - **Start with Windows** — Toggles auto-start in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
-  - **Exit** — Saves if needed and exits cleanly.
+- **Multi-Browser Session Restore:**
+  - **Chrome / Edge / Brave / Vivaldi / Opera:** Captures and restores non-incognito browser window bounds/states, tabs, pinned state, and per-tab scroll positions (`scrollX`/`scrollY`) over Windows Native Messaging via `ProjectRewind.Extension`. Without the extension loaded, Chromium browsers automatically fall back to `--restore-last-session`.
+  - **Firefox:** Automatically reads `recovery.jsonlz4` (`mozLz40`) from active Firefox profiles to reopen windows and tabs without needing an extension.
 
 ## Requirements
 
 - Windows 10 / Windows 11 (x64)
 - [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) (for building/running from source) or the .NET 10 Windows Desktop Runtime (for published releases)
 
-## Browser Extension Setup (Chrome & Edge)
+## Browser Extension Setup (Chrome, Edge, Brave, Vivaldi, Opera)
 
 The Manifest V3 extension in `ProjectRewind.Extension/` consists of two plain files (`manifest.json` and `background.js`) with no build step:
 
-1. Start `ProjectRewind.App` first. On startup, it automatically registers the Native Messaging host (`com.projectrewind.host`) at `%LOCALAPPDATA%\ProjectRewind\com.projectrewind.host.json` and under:
-   - `HKCU\Software\Google\Chrome\NativeMessagingHosts\com.projectrewind.host`
-   - `HKCU\Software\Microsoft\Edge\NativeMessagingHosts\com.projectrewind.host`
-2. Open `chrome://extensions` (Chrome) or `edge://extensions` (Edge).
+1. Start `ProjectRewind.App` first. On startup, it automatically registers the Native Messaging host (`com.projectrewind.host`) at `%LOCALAPPDATA%\ProjectRewind\com.projectrewind.host.json` and under `HKCU\Software\...\NativeMessagingHosts\com.projectrewind.host` for Chrome, Edge, Brave, and Vivaldi.
+2. Open `chrome://extensions` (or `edge://extensions` / `brave://extensions` / `vivaldi://extensions`).
 3. Enable **Developer mode**.
-4. Click **Load unpacked** and select the `ProjectRewind.Extension` folder.
+4. Click **Load unpacked** and select the `ProjectRewind.Extension` folder (or click **Setup Browser Extension...** in the tray menu to copy the path automatically).
 
 ## Run & Test
 

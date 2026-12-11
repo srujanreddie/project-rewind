@@ -39,7 +39,10 @@ internal static class BrowserBridge
 
     internal static bool IsSupportedBrowser(string? browser)
         => string.Equals(browser, "chrome", StringComparison.OrdinalIgnoreCase) ||
-           string.Equals(browser, "edge", StringComparison.OrdinalIgnoreCase);
+           string.Equals(browser, "edge", StringComparison.OrdinalIgnoreCase) ||
+           string.Equals(browser, "brave", StringComparison.OrdinalIgnoreCase) ||
+           string.Equals(browser, "vivaldi", StringComparison.OrdinalIgnoreCase) ||
+           string.Equals(browser, "opera", StringComparison.OrdinalIgnoreCase);
 
     internal static bool IsBrowserRestoreCandidate(CapturedBrowserSession? session)
         => session is not null &&
@@ -70,6 +73,8 @@ internal static class BrowserBridge
 
             RegisterNativeMessagingHostKey($@"Software\Google\Chrome\NativeMessagingHosts\{HostName}", manifestPath);
             RegisterNativeMessagingHostKey($@"Software\Microsoft\Edge\NativeMessagingHosts\{HostName}", manifestPath);
+            RegisterNativeMessagingHostKey($@"Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\{HostName}", manifestPath);
+            RegisterNativeMessagingHostKey($@"Software\Vivaldi\NativeMessagingHosts\{HostName}", manifestPath);
         }
         catch
         {
@@ -267,6 +272,13 @@ internal sealed class BrowserBridgeServer : IDisposable
         => !string.IsNullOrWhiteSpace(browser) &&
            _activeByBrowser.TryGetValue(browser, out ClientConnection? conn) &&
            conn.IsConnected;
+
+    public IReadOnlyList<string> GetConnectedBrowsers()
+        => _activeByBrowser
+            .Where(kvp => kvp.Value.IsConnected)
+            .Select(kvp => kvp.Key)
+            .OrderBy(k => k, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
 
     public IReadOnlyList<CapturedBrowserSession> GetCachedBrowserSessions()
         => _cachedSessions.Values
@@ -659,9 +671,14 @@ internal sealed class BrowserBridgeServer : IDisposable
 
     private static bool TryLaunchBrowser(string browser)
     {
-        string exeName = string.Equals(browser, "edge", StringComparison.OrdinalIgnoreCase)
-            ? "msedge.exe"
-            : "chrome.exe";
+        string exeName = browser.ToLowerInvariant() switch
+        {
+            "edge" => "msedge.exe",
+            "brave" => "brave.exe",
+            "vivaldi" => "vivaldi.exe",
+            "opera" => "opera.exe",
+            _ => "chrome.exe"
+        };
 
         try
         {
@@ -670,16 +687,36 @@ internal sealed class BrowserBridgeServer : IDisposable
         }
         catch
         {
-            string[] candidatePaths = string.Equals(browser, "edge", StringComparison.OrdinalIgnoreCase)
-                ? [
+            string[] candidatePaths = browser.ToLowerInvariant() switch
+            {
+                "edge" =>
+                [
                     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Microsoft", "Edge", "Application", "msedge.exe"),
                     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Microsoft", "Edge", "Application", "msedge.exe")
-                ]
-                : [
+                ],
+                "brave" =>
+                [
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BraveSoftware", "Brave-Browser", "Application", "brave.exe")
+                ],
+                "vivaldi" =>
+                [
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Vivaldi", "Application", "vivaldi.exe"),
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Vivaldi", "Application", "vivaldi.exe")
+                ],
+                "opera" =>
+                [
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Opera", "opera.exe"),
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Opera", "opera.exe")
+                ],
+                _ =>
+                [
                     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Google", "Chrome", "Application", "chrome.exe"),
                     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Google", "Chrome", "Application", "chrome.exe"),
                     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Google", "Chrome", "Application", "chrome.exe")
-                ];
+                ]
+            };
 
             foreach (string path in candidatePaths)
             {
@@ -705,9 +742,14 @@ internal sealed class BrowserBridgeServer : IDisposable
 
     private static bool IsBrowserProcessRunning(string browser)
     {
-        string processName = string.Equals(browser, "edge", StringComparison.OrdinalIgnoreCase)
-            ? "msedge"
-            : "chrome";
+        string processName = browser.ToLowerInvariant() switch
+        {
+            "edge" => "msedge",
+            "brave" => "brave",
+            "vivaldi" => "vivaldi",
+            "opera" => "opera",
+            _ => "chrome"
+        };
 
         Process[] processes = Process.GetProcessesByName(processName);
         try
