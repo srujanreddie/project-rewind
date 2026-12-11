@@ -40,6 +40,9 @@ internal static class NativeMethods
     internal const int WmQueryEndSession = 0x0011;
     internal const int WmEndSession = 0x0016;
 
+    internal const int StdInputHandle = -10;
+    internal const int StdOutputHandle = -11;
+
     internal const uint CryptProtectUiForbidden = 0x1;
 
     internal delegate bool EnumWindowsProc(nint hwnd, nint lParam);
@@ -235,4 +238,7 @@ internal static class NativeMethods
 
     [DllImport("kernel32.dll", SetLastError = true)]
     internal static extern nint LocalFree(nint hMem);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    internal static extern nint GetStdHandle(int nStdHandle);
 }

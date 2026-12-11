@@ -80,8 +80,30 @@ internal sealed class SnapshotStore
             .ThenBy(e => e.ShowCmd)
             .ToArray();
 
+        var sortedBrowsers = (snapshot.Browsers ?? Array.Empty<CapturedBrowserSession>())
+            .OrderBy(b => b.Browser, StringComparer.OrdinalIgnoreCase)
+            .Select(b => new CapturedBrowserSession(
+                b.Browser.ToLowerInvariant(),
+                b.Windows
+                    .Select(w => new CapturedBrowserWindow(
+                        w.Left,
+                        w.Top,
+                        w.Width,
+                        w.Height,
+                        w.State,
+                        w.Tabs.OrderBy(t => t.Index).ToArray()))
+                    .OrderBy(w => w.Left)
+                    .ThenBy(w => w.Top)
+                    .ThenBy(w => w.Width)
+                    .ThenBy(w => w.Height)
+                    .ThenBy(w => w.State, StringComparer.Ordinal)
+                    .ThenBy(w => w.Tabs.Count)
+                    .ThenBy(w => w.Tabs.FirstOrDefault()?.Url ?? string.Empty, StringComparer.Ordinal)
+                    .ToArray()))
+            .ToArray();
+
         byte[] canonicalBytes = JsonSerializer.SerializeToUtf8Bytes(
-            new { Windows = sortedWindows, ExplorerWindows = sortedExplorers },
+            new { Windows = sortedWindows, ExplorerWindows = sortedExplorers, Browsers = sortedBrowsers },
             CanonicalJsonOptions);
 
         return Convert.ToHexString(SHA256.HashData(canonicalBytes));

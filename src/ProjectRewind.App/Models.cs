@@ -58,10 +58,75 @@ internal sealed record CapturedExplorerWindow(
         HashCode.Combine(FolderPath, NormalBounds, ShowCmd);
 }
 
+internal sealed record CapturedBrowserTab(
+    int Index,
+    string Url,
+    bool Active,
+    bool Pinned,
+    int ScrollX,
+    int ScrollY);
+
+internal sealed record CapturedBrowserWindow(
+    int Left,
+    int Top,
+    int Width,
+    int Height,
+    string State,
+    IReadOnlyList<CapturedBrowserTab> Tabs)
+{
+    public bool Equals(CapturedBrowserWindow? other) =>
+        other is not null &&
+        Left == other.Left &&
+        Top == other.Top &&
+        Width == other.Width &&
+        Height == other.Height &&
+        string.Equals(State, other.State, StringComparison.Ordinal) &&
+        Tabs.SequenceEqual(other.Tabs);
+
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        hash.Add(Left);
+        hash.Add(Top);
+        hash.Add(Width);
+        hash.Add(Height);
+        hash.Add(State, StringComparer.Ordinal);
+        foreach (CapturedBrowserTab tab in Tabs)
+        {
+            hash.Add(tab);
+        }
+
+        return hash.ToHashCode();
+    }
+}
+
+internal sealed record CapturedBrowserSession(
+    string Browser,
+    IReadOnlyList<CapturedBrowserWindow> Windows)
+{
+    public bool Equals(CapturedBrowserSession? other) =>
+        other is not null &&
+        string.Equals(Browser, other.Browser, StringComparison.Ordinal) &&
+        Windows.SequenceEqual(other.Windows);
+
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        hash.Add(Browser, StringComparer.Ordinal);
+        foreach (CapturedBrowserWindow window in Windows)
+        {
+            hash.Add(window);
+        }
+
+        return hash.ToHashCode();
+    }
+}
+
 internal sealed record SessionSnapshot(
     DateTimeOffset CapturedAtUtc,
     IReadOnlyList<CapturedWindow> Windows,
-    IReadOnlyList<CapturedExplorerWindow> ExplorerWindows);
+    IReadOnlyList<CapturedExplorerWindow> ExplorerWindows,
+    IReadOnlyList<CapturedBrowserSession>? Browsers = null);
 
 internal sealed record SnapshotEnvelope(
     int Version,
@@ -94,4 +159,5 @@ internal sealed record RestoreSummary(
     int AlreadyRunningSkipped,
     int MissingOrFailedSkipped,
     int RepositionSkippedOrElevated,
+    int BrowserWindowsRestored = 0,
     string? ErrorMessage = null);

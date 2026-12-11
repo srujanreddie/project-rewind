@@ -217,6 +217,25 @@ internal static class SessionRestorer
         }
     }
 
+    internal static async Task<RestoreSummary> RestoreAsync(
+        SessionSnapshot snapshot,
+        ExplorerCapture explorerCapture,
+        BrowserBridgeServer? browserBridge = null,
+        CancellationToken cancellationToken = default)
+    {
+        RestoreSummary desktopSummary = Restore(snapshot, explorerCapture, cancellationToken);
+        if (browserBridge is null || snapshot.Browsers is null || snapshot.Browsers.Count == 0)
+        {
+            return desktopSummary;
+        }
+
+        int browserWindowsRestored = await browserBridge
+            .RestoreBrowsersAsync(snapshot.Browsers, cancellationToken)
+            .ConfigureAwait(false);
+
+        return desktopSummary with { BrowserWindowsRestored = browserWindowsRestored };
+    }
+
     internal static RestoreSummary Restore(
         SessionSnapshot snapshot,
         ExplorerCapture explorerCapture,

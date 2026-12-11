@@ -5,10 +5,9 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
-        // Phase 2 Native Messaging relay hook: intercept Chrome/Edge extension launches
-        // BEFORE DPI initialization, SingleInstance mutex, or tray creation.
         if (IsNativeMessagingInvocation(args))
         {
+            BrowserBridge.RunNativeMessagingRelay();
             return;
         }
 

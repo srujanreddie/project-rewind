@@ -12,6 +12,7 @@ internal sealed class TrayAppContext : ApplicationContext
 
     private readonly SnapshotStore _store = new();
     private readonly ExplorerCapture _explorerCapture = new();
+    private readonly BrowserBridgeServer _browserBridge = new();
     private readonly NotifyIcon _notifyIcon;
     private readonly ContextMenuStrip _menu;
     private readonly ToolStripMenuItem _startWithWindowsItem;
@@ -50,6 +51,9 @@ internal sealed class TrayAppContext : ApplicationContext
         // because message-only windows do not receive WM_QUERYENDSESSION / WM_ENDSESSION.
         _shutdownWindow = new ShutdownMonitorWindow(this);
 
+        BrowserBridge.EnsureNativeMessagingRegistered();
+        _browserBridge.Start();
+
         _autoSaveTimer = new System.Windows.Forms.Timer
         {
             Interval = AutoSaveIntervalMs
@@ -58,12 +62,35 @@ internal sealed class TrayAppContext : ApplicationContext
         _autoSaveTimer.Start();
     }
 
-    private SessionSnapshot CaptureSnapshot(int explorerTimeoutMs)
+    private SessionSnapshot CaptureSnapshotForShutdown(int explorerTimeoutMs)
     {
         List<CapturedWindow> windows = WindowCapture.CaptureWindows();
         IReadOnlyList<CapturedExplorerWindow> explorers = _explorerCapture.CaptureExplorerWindows(explorerTimeoutMs);
-        return new SessionSnapshot(DateTimeOffset.UtcNow, windows, explorers);
+        IReadOnlyList<CapturedBrowserSession> browsers = _browserBridge.GetCachedBrowserSessions();
+        return new SessionSnapshot(
+            DateTimeOffset.UtcNow,
+            windows,
+            explorers,
+            browsers.Count > 0 ? browsers : null);
     }
+
+    private async Task<SessionSnapshot> CaptureSnapshotAsync(int explorerTimeoutMs, int browserTimeoutMs)
+    {
+        Task<IReadOnlyList<CapturedBrowserSession>> browserTask = _browserBridge.CaptureBrowsersAsync(browserTimeoutMs);
+        List<CapturedWindow> windows = WindowCapture.CaptureWindows();
+        IReadOnlyList<CapturedExplorerWindow> explorers = _explorerCapture.CaptureExplorerWindows(explorerTimeoutMs);
+        IReadOnlyList<CapturedBrowserSession> browsers = await browserTask.ConfigureAwait(false);
+        return new SessionSnapshot(
+            DateTimeOffset.UtcNow,
+            windows,
+            explorers,
+            browsers.Count > 0 ? browsers : null);
+    }
+
+    private static bool IsSnapshotEmpty(SessionSnapshot snapshot)
+        => snapshot.Windows.Count == 0 &&
+           snapshot.ExplorerWindows.Count == 0 &&
+           (snapshot.Browsers is null || snapshot.Browsers.Count == 0);
 
     private async void OnAutoSaveTimerTick(object? sender, EventArgs e)
     {
@@ -74,11 +101,11 @@ internal sealed class TrayAppContext : ApplicationContext
 
         try
         {
-            await Task.Run(() =>
+            await Task.Run(async () =>
             {
-                SessionSnapshot snapshot = CaptureSnapshot(1500);
+                SessionSnapshot snapshot = await CaptureSnapshotAsync(1500, 1000).ConfigureAwait(false);
                 // Do not wipe a non-empty saved session on logon if no windows are open yet.
-                if (snapshot.Windows.Count == 0 && snapshot.ExplorerWindows.Count == 0 && _store.HasSnapshotFile())
+                if (IsSnapshotEmpty(snapshot) && _store.HasSnapshotFile())
                 {
                     return;
                 }
@@ -100,15 +127,16 @@ internal sealed class TrayAppContext : ApplicationContext
     {
         try
         {
-            SessionSnapshot snapshot = await Task.Run(() =>
+            SessionSnapshot snapshot = await Task.Run(async () =>
             {
-                SessionSnapshot captured = CaptureSnapshot(1500);
+                SessionSnapshot captured = await CaptureSnapshotAsync(1500, 1500).ConfigureAwait(false);
                 _store.SaveIfChanged(captured, force: true);
                 return captured;
             });
 
+            int browserWindowCount = snapshot.Browsers?.Sum(b => b.Windows.Count) ?? 0;
             ShowBalloon(
-                $"Saved {snapshot.Windows.Count} app(s) and {snapshot.ExplorerWindows.Count} Explorer folder(s).",
+                $"Saved {snapshot.Windows.Count} app(s), {snapshot.ExplorerWindows.Count} Explorer folder(s), and {browserWindowCount} browser window(s).",
                 ToolTipIcon.Info);
         }
         catch (Exception ex)
@@ -140,9 +168,10 @@ internal sealed class TrayAppContext : ApplicationContext
                 return;
             }
 
-            RestoreSummary summary = await Task.Run(() => SessionRestorer.Restore(snapshot, _explorerCapture));
+            RestoreSummary summary = await Task.Run(() =>
+                SessionRestorer.RestoreAsync(snapshot, _explorerCapture, _browserBridge));
 
-            string msg = $"Restored {summary.AppsRestored} app(s), {summary.ExplorerRestored} Explorer folder(s).";
+            string msg = $"Restored {summary.AppsRestored} app(s), {summary.ExplorerRestored} Explorer folder(s), and {summary.BrowserWindowsRestored} browser window(s).";
             int skippedTotal = summary.AlreadyRunningSkipped + summary.MissingOrFailedSkipped + summary.RepositionSkippedOrElevated;
             if (skippedTotal > 0)
             {
@@ -262,9 +291,9 @@ internal sealed class TrayAppContext : ApplicationContext
         try
         {
             int explorerWait = Math.Min(100, Math.Max(1, ShutdownBudgetMs - (int)budget.ElapsedMilliseconds));
-            SessionSnapshot snapshot = CaptureSnapshot(explorerWait);
+            SessionSnapshot snapshot = CaptureSnapshotForShutdown(explorerWait);
 
-            if (snapshot.Windows.Count == 0 && snapshot.ExplorerWindows.Count == 0 && _store.HasSnapshotFile())
+            if (IsSnapshotEmpty(snapshot) && _store.HasSnapshotFile())
             {
                 return;
             }
@@ -303,6 +332,7 @@ internal sealed class TrayAppContext : ApplicationContext
         _menu.Dispose();
         _shutdownWindow.DestroyHandle();
         _explorerCapture.Dispose();
+        _browserBridge.Dispose();
     }
 
     protected override void Dispose(bool disposing)
