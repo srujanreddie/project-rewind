@@ -939,4 +939,154 @@ internal static class SessionRestorer
                 NativeMethods.SwpNoZOrder | NativeMethods.SwpNoActivate);
         }
     }
+
+    internal static bool ShouldPromptPreRestore(WorkspaceRestorePlan plan)
+        => plan.BrowserTabs.Count > 8 || plan.DesktopApps.Count > 2;
+
+    internal static WorkspaceRestorePlan BuildWorkspaceRestorePlan(ContextClusterDetail detail)
+    {
+        var apps = new List<WorkspaceDesktopTarget>();
+        var seenApps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (RecallSnapshotRecord snap in detail.Snapshots)
+        {
+            if (ContextClusterEngine.IsBrowserApp(snap.ActiveAppName) ||
+                string.IsNullOrWhiteSpace(snap.ActiveExePath))
+            {
+                continue;
+            }
+
+            string dedupKey = $"{snap.ActiveExePath}|{snap.ActiveDocPath ?? string.Empty}";
+            if (!seenApps.Add(dedupKey))
+            {
+                continue;
+            }
+
+            apps.Add(new WorkspaceDesktopTarget(
+                snap.ActiveAppName,
+                snap.ActiveExePath,
+                snap.ActiveWindowTitle,
+                snap.ActiveDocPath));
+        }
+
+        string tsLabel = DateTimeOffset.FromUnixTimeMilliseconds(detail.Summary.StartedUtcMs)
+            .ToLocalTime()
+            .ToString("MMM dd HH:mm");
+
+        return new WorkspaceRestorePlan(
+            detail.Summary.Label,
+            tsLabel,
+            apps,
+            detail.UniqueTabs);
+    }
+
+    internal static async Task<RestoreSummary> RestoreWorkspacePlanAsync(
+        WorkspaceRestorePlan plan,
+        BrowserBridgeServer? browserBridge = null,
+        CancellationToken cancellationToken = default)
+    {
+        int appsLaunched = 0;
+        int alreadyRunning = 0;
+        int missing = 0;
+        int browserRestored = 0;
+
+        List<CapturedWindow> running = WindowCapture.CaptureWindows();
+        var runningExeCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (CapturedWindow r in running)
+        {
+            if (!string.IsNullOrWhiteSpace(r.ExecutablePath))
+            {
+                string key = $"{r.ExecutablePath}|{r.Arguments ?? string.Empty}";
+                runningExeCounts[key] = runningExeCounts.GetValueOrDefault(key) + 1;
+            }
+        }
+
+        foreach (WorkspaceDesktopTarget app in plan.DesktopApps)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            string exactKey = $"{app.ExePath}|{app.DocPath ?? string.Empty}";
+            if (runningExeCounts.GetValueOrDefault(exactKey) > 0)
+            {
+                alreadyRunning++;
+                continue;
+            }
+
+            if (string.IsNullOrWhiteSpace(app.DocPath) &&
+                running.Any(r => string.Equals(r.ExecutablePath, app.ExePath, StringComparison.OrdinalIgnoreCase)))
+            {
+                alreadyRunning++;
+                continue;
+            }
+
+            if (!File.Exists(app.ExePath))
+            {
+                missing++;
+                continue;
+            }
+
+            try
+            {
+                var psi = new ProcessStartInfo(app.ExePath)
+                {
+                    UseShellExecute = false,
+                    WorkingDirectory = Path.GetDirectoryName(app.ExePath) ?? string.Empty
+                };
+
+                if (!string.IsNullOrWhiteSpace(app.DocPath))
+                {
+                    if (File.Exists(app.DocPath) || Directory.Exists(app.DocPath))
+                    {
+                        psi.ArgumentList.Add(app.DocPath);
+                    }
+                    else
+                    {
+                        psi.Arguments = app.DocPath;
+                    }
+                }
+
+                using Process? p = Process.Start(psi);
+                if (p is not null)
+                {
+                    appsLaunched++;
+                }
+                else
+                {
+                    missing++;
+                }
+            }
+            catch
+            {
+                missing++;
+            }
+        }
+
+        if (plan.BrowserTabs.Count > 0 && browserBridge is not null)
+        {
+            var tabs = plan.BrowserTabs.Select((t, idx) => new CapturedBrowserTab(
+                idx,
+                t.Url,
+                Active: t.IsActive || idx == 0,
+                Pinned: false,
+                ScrollX: 0,
+                ScrollY: 0,
+                Title: t.Title)).ToList();
+
+            var restoreWin = new CapturedBrowserWindow(100, 80, 1280, 840, "normal", tabs);
+            browserRestored = await browserBridge.RestoreWorkspaceWithTabGroupAsync(
+                [restoreWin],
+                plan.TimestampLabel,
+                useTabGroup: true,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+
+        return new RestoreSummary(
+            SnapshotFound: true,
+            AppsRestored: appsLaunched,
+            ExplorerRestored: 0,
+            AlreadyRunningSkipped: alreadyRunning,
+            MissingOrFailedSkipped: missing,
+            RepositionSkippedOrElevated: 0,
+            BrowserWindowsRestored: browserRestored);
+    }
 }

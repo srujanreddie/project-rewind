@@ -39,6 +39,25 @@ internal static class NativeMethods
 
     internal const int WmQueryEndSession = 0x0011;
     internal const int WmEndSession = 0x0016;
+    internal const int WmWtsSessionChange = 0x02B1;
+    internal const int WmHotKey = 0x0312;
+
+    internal const uint WtsNotifyForThisSession = 0;
+    internal const int WtsSessionLock = 0x7;
+    internal const int WtsSessionUnlock = 0x8;
+
+    internal const uint EventSystemForeground = 0x0003;
+    internal const uint EventObjectNameChange = 0x800C;
+    internal const uint WinEventOutOfContext = 0x0000;
+    internal const uint WinEventSkipOwnProcess = 0x0002;
+    internal const int ObjIdWindow = 0;
+    internal const int ChildIdSelf = 0;
+
+    internal const uint ModAlt = 0x0001;
+    internal const uint ModControl = 0x0002;
+    internal const uint ModShift = 0x0004;
+    internal const uint ModWin = 0x0008;
+    internal const uint ModNoRepeat = 0x4000;
 
     internal static readonly Guid ClsidApplicationActivationManager = new("45BA127D-10A8-46EA-8AB7-56EA9078943C");
 
@@ -82,6 +101,21 @@ internal static class NativeMethods
 
     internal delegate bool EnumWindowsProc(nint hwnd, nint lParam);
     internal delegate bool MonitorEnumProc(nint hMonitor, nint hdcMonitor, ref RECT lprcMonitor, nint dwData);
+    internal delegate void WinEventDelegate(
+        nint hWinEventHook,
+        uint eventType,
+        nint hwnd,
+        int idObject,
+        int idChild,
+        uint dwEventThread,
+        uint dwmsEventTime);
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct LASTINPUTINFO
+    {
+        public uint cbSize;
+        public uint dwTime;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct POINT
@@ -290,4 +324,47 @@ internal static class NativeMethods
 
     [DllImport("kernel32.dll", SetLastError = true)]
     internal static extern nint GetStdHandle(int nStdHandle);
+
+    [DllImport("user32.dll")]
+    internal static extern nint GetForegroundWindow();
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool GetLastInputInfo(ref LASTINPUTINFO plii);
+
+    [DllImport("kernel32.dll")]
+    internal static extern ulong GetTickCount64();
+
+    [DllImport("kernel32.dll")]
+    internal static extern uint GetTickCount();
+
+    [DllImport("user32.dll")]
+    internal static extern nint SetWinEventHook(
+        uint eventMin,
+        uint eventMax,
+        nint hmodWinEventProc,
+        WinEventDelegate lpfnWinEventProc,
+        uint idProcess,
+        uint idThread,
+        uint dwFlags);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool UnhookWinEvent(nint hWinEventHook);
+
+    [DllImport("wtsapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool WTSRegisterSessionNotification(nint hWnd, uint dwFlags);
+
+    [DllImport("wtsapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool WTSUnRegisterSessionNotification(nint hWnd);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool RegisterHotKey(nint hWnd, int id, uint fsModifiers, uint vk);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool UnregisterHotKey(nint hWnd, int id);
 }

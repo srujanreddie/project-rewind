@@ -11,13 +11,20 @@ internal sealed class TrayAppContext : ApplicationContext
 
     private readonly SnapshotStore _store = new();
     private readonly SettingsStore _settingsStore = new();
+    private readonly SqliteRecallStore _recallStore = new();
+    private readonly PrivacyEngine _privacyEngine = new();
     private readonly ExplorerCapture _explorerCapture = new();
     private readonly BrowserBridgeServer _browserBridge = new();
+    private readonly TelemetryMonitor _telemetryMonitor;
+    private readonly StorageMaintenanceService _storageMaintenance;
     private readonly Icon? _customAppIcon;
     private readonly NotifyIcon _notifyIcon;
     private readonly ContextMenuStrip _menu;
     private readonly ToolStripMenuItem _restoreMenuItem;
     private readonly ToolStripMenuItem _pauseResumeMenuItem;
+    private readonly ToolStripMenuItem _pauseTimed15Item;
+    private readonly ToolStripMenuItem _pauseTimed60Item;
+    private readonly ToolStripMenuItem _startWithWindowsMenuItem;
     private readonly System.Windows.Forms.Timer _autoSaveTimer;
     private readonly ShutdownMonitorWindow _shutdownWindow;
     private readonly EventWaitHandle _activateEvent;
@@ -41,21 +48,45 @@ internal sealed class TrayAppContext : ApplicationContext
         _settings = _settingsStore.Load();
         _customAppIcon = TryLoadAppIcon();
 
+        _recallStore.Initialize();
+        _recallStore.MigrateLegacySnapshotsIfEmpty(_store);
+        _privacyEngine.LoadRules(_recallStore.ListPrivacyRules());
+        _privacyEngine.SetManualPause(!_settings.AutoSaveEnabled);
+        _telemetryMonitor = new TelemetryMonitor(_recallStore, _privacyEngine, _browserBridge, () => _settings);
+        _storageMaintenance = new StorageMaintenanceService(_recallStore, _store.SnapshotDirectory, () => _settings);
+
         _restoreMenuItem = new ToolStripMenuItem("Restore Last Session", null, OnRestoreLastSessionClicked);
-        _pauseResumeMenuItem = new ToolStripMenuItem("Pause Auto-Save", null, OnToggleAutoSaveClicked);
+        _pauseResumeMenuItem = new ToolStripMenuItem("Pause Recording (Ctrl+Shift+P)", null, (_, _) => ToggleManualRecordingPause());
+        _pauseTimed15Item = new ToolStripMenuItem("Pause for 15 mins", null, (_, _) => PauseRecordingFor(TimeSpan.FromMinutes(15)));
+        _pauseTimed60Item = new ToolStripMenuItem("Pause for 1 hour", null, (_, _) => PauseRecordingFor(TimeSpan.FromHours(1)));
+        _startWithWindowsMenuItem = new ToolStripMenuItem("Launch on Windows Startup", null, (_, _) =>
+        {
+            bool next = !IsStartWithWindowsEnabled();
+            SetStartWithWindows(next);
+            _mainForm?.SyncSettingsFromController();
+        });
+
+        var pauseSubmenu = new ToolStripMenuItem("Recording Controls");
+        pauseSubmenu.DropDownItems.Add(_pauseResumeMenuItem);
+        pauseSubmenu.DropDownItems.Add(_pauseTimed15Item);
+        pauseSubmenu.DropDownItems.Add(_pauseTimed60Item);
+        pauseSubmenu.DropDownItems.Add(new ToolStripSeparator());
+        pauseSubmenu.DropDownItems.Add("Privacy Rules...", null, (_, _) => ShowPrivacyRulesDialog());
 
         _menu = new ContextMenuStrip();
-        _menu.Items.Add("Open Project Rewind", null, (_, _) => ShowMainWindow());
+        _menu.Items.Add("Open Timeline / Dashboard", null, (_, _) => ShowMainWindow());
+        _menu.Items.Add("Pin Current Moment (Ctrl+Shift+M)", null, (_, _) => _ = TriggerQuickPinOverlayAsync());
         _menu.Items.Add(_restoreMenuItem);
         _menu.Items.Add("Save Snapshot Now", null, OnSaveSnapshotNowClicked);
-        _menu.Items.Add(_pauseResumeMenuItem);
+        _menu.Items.Add(pauseSubmenu);
+        _menu.Items.Add(_startWithWindowsMenuItem);
         _menu.Items.Add("Exit", null, (_, _) => ExitApplicationFromUi());
         _menu.Opening += (_, _) => UpdateTrayMenuState();
 
         _notifyIcon = new NotifyIcon
         {
             Icon = AppIcon,
-            Text = "Project Rewind",
+            Text = "Project Rewind — Active",
             ContextMenuStrip = _menu,
             Visible = true
         };
@@ -76,9 +107,18 @@ internal sealed class TrayAppContext : ApplicationContext
         // Top-level hidden NativeWindow (Parent = IntPtr.Zero) — NOT HWND_MESSAGE,
         // because message-only windows do not receive WM_QUERYENDSESSION / WM_ENDSESSION.
         _shutdownWindow = new ShutdownMonitorWindow(this);
+        _shutdownWindow.RegisterSystemHooks(_settings.PauseHotkey, _settings.PinHotkey);
+
+        _privacyEngine.StatusChanged += OnRecordingStatusChanged;
+        _browserBridge.BrowserActivityReceived += (_, _) => MarshalToUi(() => _telemetryMonitor.NotifyBrowserActivity());
+        _browserBridge.PauseToggleRequested += (_, _) => MarshalToUi(ToggleManualRecordingPause);
+        _browserBridge.OpenAppRequested += (_, _) => MarshalToUi(ShowMainWindow);
+        _browserBridge.PinRequested += OnExtensionPinRequested;
+        _browserBridge.PrivacyRulesSyncRequested += OnExtensionPrivacyRulesSyncRequested;
 
         BrowserBridge.EnsureNativeMessagingRegistered();
         _browserBridge.Start();
+        _ = _browserBridge.BroadcastPrivacyRulesAsync(_recallStore.ListPrivacyRules());
 
         SessionSnapshot? startupSession = _store.PromoteCurrentToPendingRestore();
         if (startupSession is not null)
@@ -95,7 +135,15 @@ internal sealed class TrayAppContext : ApplicationContext
         ApplyAutoSaveTimerSettings();
 
         _mainForm = new MainForm(this);
+        _telemetryMonitor.SnapshotRecorded += (_, _) =>
+        {
+            _lastSavedAtUtc = DateTimeOffset.UtcNow;
+            MarshalToUi(() => _mainForm.NotifyAutoSaveCompleted());
+        };
         _mainForm.Show();
+        _telemetryMonitor.Start();
+
+        UpdateTrayTooltip(_privacyEngine.GetStatus());
 
         _activateEvent = new EventWaitHandle(false, EventResetMode.AutoReset, Program.ActivateEventName);
         _activateWaitHandle = ThreadPool.RegisterWaitForSingleObject(
@@ -154,9 +202,300 @@ internal sealed class TrayAppContext : ApplicationContext
 
     internal void UpdateSettings(AppSettings updated)
     {
+        bool hotkeyChanged = !string.Equals(_settings.PauseHotkey, updated.PauseHotkey, StringComparison.OrdinalIgnoreCase) ||
+                             !string.Equals(_settings.PinHotkey, updated.PinHotkey, StringComparison.OrdinalIgnoreCase);
         _settings = SettingsStore.Normalize(updated);
         _settingsStore.Save(_settings);
+        _privacyEngine.SetManualPause(!_settings.AutoSaveEnabled);
+        _telemetryMonitor.ApplySettings(_settings);
+        if (hotkeyChanged)
+        {
+            _shutdownWindow.UpdateHotkeys(_settings.PauseHotkey, _settings.PinHotkey);
+        }
+
         ApplyAutoSaveTimerSettings();
+    }
+
+    internal TimelineDayBucket GetTimelineDayBucket(DateOnly localDate)
+        => _recallStore.GetTimelineDayBucket(localDate);
+
+    internal IReadOnlyList<DateOnly> GetRecordedDates()
+        => _recallStore.GetRecordedDates();
+
+    internal RecallSnapshotRecord? GetRecallSnapshotDetail(long snapshotId)
+        => _recallStore.GetSnapshotDetail(snapshotId);
+
+    internal PinnedMomentRecord? GetPinnedMomentForSnapshot(long snapshotId)
+        => _recallStore.GetPinnedMomentForSnapshot(snapshotId);
+
+    internal IReadOnlyList<PinnedMomentRecord> ListPinnedMoments(int limit = 200)
+        => _recallStore.ListPinnedMoments(limit);
+
+    internal Task<IReadOnlyList<RecallSearchHit>> SearchRecallAsync(string? query, bool pinnedOnly = false, int limit = 60)
+        => SearchQueryEngine.SearchAsync(_recallStore, query, pinnedOnly, limit);
+
+    internal async Task<RestoreSummary> RestoreRecallSnapshotAsync(RecallSnapshotRecord snapshot)
+    {
+        var apps = new List<WorkspaceDesktopTarget>();
+        if (!ContextClusterEngine.IsBrowserApp(snapshot.ActiveAppName) &&
+            !string.IsNullOrWhiteSpace(snapshot.ActiveExePath))
+        {
+            apps.Add(new WorkspaceDesktopTarget(
+                snapshot.ActiveAppName,
+                snapshot.ActiveExePath,
+                snapshot.ActiveWindowTitle,
+                snapshot.ActiveDocPath));
+        }
+
+        string tsLabel = DateTimeOffset.FromUnixTimeMilliseconds(snapshot.TimestampUtcMs)
+            .ToLocalTime()
+            .ToString("MMM dd HH:mm");
+
+        var plan = new WorkspaceRestorePlan(snapshot.ActiveWindowTitle, tsLabel, apps, snapshot.BrowserTabs);
+        return await RestoreContextClusterAsync(plan).ConfigureAwait(true);
+    }
+
+    internal async Task TriggerQuickPinOverlayAsync()
+    {
+        nint fgHwnd = NativeMethods.GetForegroundWindow();
+        ForegroundWindowSample? sample = fgHwnd != 0 ? WindowCapture.TryInspectForegroundWindow(fgHwnd) : null;
+
+        if (sample is not null &&
+            _privacyEngine.IsWindowBlocked(sample.AppName, sample.ExePath, sample.WindowTitle, out string? winRule))
+        {
+            ShowBalloon($"Skipped Pin Moment: active window matches privacy rule ({winRule}).", ToolTipIcon.Warning);
+            return;
+        }
+
+        IReadOnlyList<CapturedBrowserSession> sessions = await _browserBridge.CaptureBrowsersAsync(800).ConfigureAwait(true);
+        (IReadOnlyList<RecallTabEntry> allowedTabs, bool activeBlocked, string? tabRule) =
+            _privacyEngine.FilterBrowserTabs(sessions);
+
+        if (activeBlocked)
+        {
+            ShowBalloon($"Skipped Pin Moment: active tab matches {tabRule ?? "privacy rule"}.", ToolTipIcon.Warning);
+            return;
+        }
+
+        string appName = sample?.AppName ?? (allowedTabs.Count > 0 ? "browser" : "desktop");
+        string winTitle = sample?.WindowTitle ?? (allowedTabs.FirstOrDefault(t => t.IsActive)?.Title ?? "Workspace");
+        string summary = allowedTabs.Count > 0
+            ? $"{appName} · {allowedTabs.Count} tab(s)"
+            : $"{appName} — {winTitle}";
+
+        using var overlay = new PinMomentOverlayForm(summary, (note, tags) =>
+        {
+            long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            long snapId = _recallStore.RecordSnapshotOrIncrementDwell(
+                nowMs,
+                appName,
+                winTitle,
+                sample?.ExePath,
+                sample?.DocPath,
+                idleDurationMs: 0,
+                allowedTabs,
+                elapsedDwellMs: 0,
+                breakDeduplicationChain: true);
+
+            _recallStore.AddPinnedMoment(snapId, nowMs, note, tags);
+            _lastSavedAtUtc = DateTimeOffset.UtcNow;
+            _mainForm.NotifyAutoSaveCompleted();
+            _mainForm.SetActionStatus($"Pinned moment: {note}");
+            ShowBalloon($"Pinned Moment saved: {note}", ToolTipIcon.Info);
+        });
+
+        overlay.ShowDialog();
+    }
+
+    internal RecordingStatusInfo GetRecordingStatus() => _privacyEngine.GetStatus();
+
+    internal void ToggleManualRecordingPause()
+    {
+        RecordingStatusInfo next = _privacyEngine.ToggleManualPause();
+        bool enabled = next.State != RecordingState.ManuallyPaused;
+        if (_settings.AutoSaveEnabled != enabled)
+        {
+            _settings = _settings with { AutoSaveEnabled = enabled };
+            _settingsStore.Save(_settings);
+            ApplyAutoSaveTimerSettings();
+        }
+
+        _mainForm.SyncSettingsFromController();
+        _mainForm.SetActionStatus(next.State == RecordingState.ManuallyPaused
+            ? "Recording paused manually."
+            : "Recording resumed.");
+    }
+
+    internal void PauseRecordingFor(TimeSpan duration)
+    {
+        RecordingStatusInfo next = _privacyEngine.SetManualPause(true, duration);
+        if (_settings.AutoSaveEnabled)
+        {
+            _settings = _settings with { AutoSaveEnabled = false };
+            _settingsStore.Save(_settings);
+            ApplyAutoSaveTimerSettings();
+        }
+
+        _mainForm.SyncSettingsFromController();
+        string label = duration.TotalMinutes >= 60 ? "1 hour" : $"{(int)duration.TotalMinutes} mins";
+        _mainForm.SetActionStatus($"Recording paused for {label}.");
+        ShowBalloon($"Recording paused for {label} (manual pause overrides auto-resume).", ToolTipIcon.Info);
+    }
+
+    internal IReadOnlyList<ContextClusterSummary> ListContextClusters(int limit = 100)
+        => _recallStore.ListContextClusters(limit);
+
+    internal ContextClusterDetail? GetContextClusterDetail(long clusterId)
+        => _recallStore.GetContextClusterDetail(clusterId);
+
+    internal async Task<RestoreSummary> RestoreContextClusterAsync(WorkspaceRestorePlan plan)
+    {
+        if (Interlocked.CompareExchange(ref _isRestoring, 1, 0) != 0)
+        {
+            return new RestoreSummary(true, 0, 0, 0, 0, 0);
+        }
+
+        try
+        {
+            RestoreSummary summary = await Task.Run(() =>
+                SessionRestorer.RestoreWorkspacePlanAsync(plan, _browserBridge)).ConfigureAwait(true);
+
+            _pauseAutoSaveUntilUtc = DateTimeOffset.UtcNow.AddSeconds(30);
+            ApplyAutoSaveTimerSettings();
+            return summary;
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _isRestoring, 0);
+        }
+    }
+
+    internal void ShowPrivacyRulesDialog()
+    {
+        using var form = new PrivacyRulesForm(_recallStore, () =>
+        {
+            IReadOnlyList<PrivacyRule> updated = _recallStore.ListPrivacyRules();
+            _privacyEngine.LoadRules(updated);
+            _ = _browserBridge.BroadcastPrivacyRulesAsync(updated);
+            _telemetryMonitor.NotifyBrowserActivity();
+        });
+        form.ShowDialog(_mainForm);
+    }
+
+    private void OnExtensionPinRequested(object? sender, BrowserBridgeServer.V2PinRequestArgs args)
+    {
+        if (args.Session is null)
+        {
+            return;
+        }
+
+        (IReadOnlyList<RecallTabEntry> allowedTabs, bool activeBlocked, _) = _privacyEngine.FilterBrowserTabs([args.Session]);
+        if (activeBlocked || allowedTabs.Count == 0)
+        {
+            return;
+        }
+
+        string activeDomain = allowedTabs.FirstOrDefault(t => t.IsActive)?.Domain ?? allowedTabs[0].Domain;
+        string appName = $"{args.Session.Browser}.exe";
+        long snapId = _recallStore.RecordSnapshotOrIncrementDwell(
+            args.TimestampUtcMs,
+            appName,
+            allowedTabs.FirstOrDefault(t => t.IsActive)?.Title ?? activeDomain,
+            activeExePath: null,
+            activeDocPath: null,
+            idleDurationMs: 0,
+            allowedTabs,
+            elapsedDwellMs: 0,
+            breakDeduplicationChain: true);
+
+        _recallStore.AddPinnedMoment(snapId, args.TimestampUtcMs, args.Note, args.Tags);
+        MarshalToUi(() =>
+        {
+            _mainForm.NotifyAutoSaveCompleted();
+            _mainForm.SetActionStatus($"Pinned moment: {args.Note}");
+            ShowBalloon($"Pinned moment saved: {args.Note}", ToolTipIcon.Info);
+        });
+    }
+
+    private void OnExtensionPrivacyRulesSyncRequested(object? sender, IReadOnlyList<PrivacyRule> incomingExtRules)
+    {
+        try
+        {
+            IReadOnlyList<PrivacyRule> existing = _recallStore.ListPrivacyRules();
+            foreach (PrivacyRule rule in existing)
+            {
+                if (!string.Equals(rule.RuleType, PrivacyRuleTypes.AppExe, StringComparison.OrdinalIgnoreCase))
+                {
+                    _recallStore.DeletePrivacyRule(rule.Id);
+                }
+            }
+
+            foreach (PrivacyRule ext in incomingExtRules)
+            {
+                if (!string.Equals(ext.RuleType, PrivacyRuleTypes.AppExe, StringComparison.OrdinalIgnoreCase) &&
+                    PrivacyEngine.TryValidateRule(ext.RuleType, ext.Pattern, out _))
+                {
+                    PrivacyRule added = _recallStore.AddOrEnablePrivacyRule(ext.RuleType, ext.Pattern);
+                    if (!ext.IsEnabled)
+                    {
+                        _recallStore.SetPrivacyRuleEnabled(added.Id, false);
+                    }
+                }
+            }
+
+            IReadOnlyList<PrivacyRule> merged = _recallStore.ListPrivacyRules();
+            _privacyEngine.LoadRules(merged);
+            _ = _browserBridge.BroadcastPrivacyRulesAsync(merged);
+            MarshalToUi(() => _telemetryMonitor.NotifyBrowserActivity());
+        }
+        catch
+        {
+            // Ignore malformed sync payload cleanly.
+        }
+    }
+
+    internal static bool TryParseHotkey(string? hotkeyText, out uint modifiers, out uint virtualKey)
+    {
+        modifiers = NativeMethods.ModNoRepeat;
+        virtualKey = 0;
+
+        if (string.IsNullOrWhiteSpace(hotkeyText))
+        {
+            return false;
+        }
+
+        string[] parts = hotkeyText.Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        foreach (string rawPart in parts)
+        {
+            if (rawPart.Equals("Ctrl", StringComparison.OrdinalIgnoreCase) ||
+                rawPart.Equals("Control", StringComparison.OrdinalIgnoreCase))
+            {
+                modifiers |= NativeMethods.ModControl;
+            }
+            else if (rawPart.Equals("Shift", StringComparison.OrdinalIgnoreCase))
+            {
+                modifiers |= NativeMethods.ModShift;
+            }
+            else if (rawPart.Equals("Alt", StringComparison.OrdinalIgnoreCase))
+            {
+                modifiers |= NativeMethods.ModAlt;
+            }
+            else if (rawPart.Equals("Win", StringComparison.OrdinalIgnoreCase) ||
+                     rawPart.Equals("Windows", StringComparison.OrdinalIgnoreCase))
+            {
+                modifiers |= NativeMethods.ModWin;
+            }
+            else if (Enum.TryParse<Keys>(rawPart, ignoreCase: true, out Keys key) && key != Keys.None)
+            {
+                virtualKey = (uint)(key & Keys.KeyCode);
+            }
+            else
+            {
+                return false;
+            }
+        }
+
+        return virtualKey != 0;
     }
 
     internal async Task<SessionSnapshot> CaptureLivePreviewAsync()
@@ -362,22 +701,107 @@ internal sealed class TrayAppContext : ApplicationContext
         _autoSaveTimer.Start();
     }
 
+    internal void ShowDailyRecapDialog(DateOnly initialDate, Action<long> onJumpToCluster)
+    {
+        using var form = new DailyRecapForm(
+            _recallStore,
+            initialDate,
+            onJumpToCluster,
+            exportDate => ShowExportModalDialog(exportDate, null, null, ExportScopeKind.DateRange));
+        form.ShowDialog(_mainForm);
+    }
+
+    internal void ShowExportModalDialog(
+        DateOnly initialDate,
+        long? activeClusterId,
+        IReadOnlyList<long>? searchSnapshotIds,
+        ExportScopeKind defaultScope)
+    {
+        using var form = new ExportModalForm(
+            _recallStore,
+            initialDate,
+            activeClusterId,
+            searchSnapshotIds,
+            defaultScope);
+        form.ShowDialog(_mainForm);
+    }
+
+    internal void ShowStorageSettingsDialog()
+    {
+        using var form = new StorageSettingsForm(
+            _settings,
+            _store.SnapshotDirectory,
+            () => _storageMaintenance.RunMaintenanceAsync());
+
+        if (form.ShowDialog(_mainForm) == DialogResult.OK)
+        {
+            UpdateSettings(form.BuildUpdatedSettings());
+            _mainForm.SyncSettingsFromController();
+            _mainForm.SetActionStatus("Updated storage cap and retention settings.");
+        }
+    }
+
     private void UpdateTrayMenuState()
     {
         _restoreMenuItem.Text = _store.HasPendingRestore()
             ? "Restore Last Session (Pre-Restart)"
             : "Restore Last Session";
-        _pauseResumeMenuItem.Text = _settings.AutoSaveEnabled
-            ? "Pause Auto-Save"
-            : "Resume Auto-Save";
+
+        RecordingStatusInfo status = _privacyEngine.GetStatus();
+        _pauseResumeMenuItem.Text = status.State == RecordingState.ManuallyPaused
+            ? $"Resume Recording ({_settings.PauseHotkey})"
+            : $"Pause Recording ({_settings.PauseHotkey})";
+
+        _startWithWindowsMenuItem.Checked = IsStartWithWindowsEnabled();
     }
 
-    private void OnToggleAutoSaveClicked(object? sender, EventArgs e)
+    private void OnRecordingStatusChanged(object? sender, RecordingStatusInfo status)
     {
-        UpdateSettings(_settings with { AutoSaveEnabled = !_settings.AutoSaveEnabled });
-        _mainForm.SyncSettingsFromController();
-        _mainForm.SetActionStatus(_settings.AutoSaveEnabled ? "Auto-Save resumed." : "Auto-Save paused.");
+        _ = _browserBridge.BroadcastPauseStateAsync(status);
+
+        if (status.State == RecordingState.Active && !_settings.AutoSaveEnabled)
+        {
+            _settings = _settings with { AutoSaveEnabled = true };
+            _settingsStore.Save(_settings);
+            MarshalToUi(ApplyAutoSaveTimerSettings);
+        }
+
+        MarshalToUi(() =>
+        {
+            UpdateTrayTooltip(status);
+            _mainForm.SyncSettingsFromController();
+        });
     }
+
+    private void UpdateTrayTooltip(RecordingStatusInfo status)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        string text = status.State switch
+        {
+            RecordingState.AutoPaused => string.IsNullOrWhiteSpace(status.Reason)
+                ? "Project Rewind — Auto-Paused (Privacy Rule)"
+                : $"Project Rewind — Auto-Paused ({status.Reason})",
+            RecordingState.ManuallyPaused => status.ManualPauseUntilUtc is DateTimeOffset until
+                ? $"Project Rewind — Paused until {until.ToLocalTime():HH:mm}"
+                : "Project Rewind — Paused",
+            _ => "Project Rewind — Active"
+        };
+
+        _notifyIcon.Text = text.Length <= 63 ? text : text[..63];
+    }
+
+    private void OnSessionLockChanged(bool isLocked)
+        => MarshalToUi(() => _telemetryMonitor.OnSessionLockChanged(isLocked));
+
+    private void OnGlobalPauseHotkeyPressed()
+        => MarshalToUi(ToggleManualRecordingPause);
+
+    private void OnGlobalPinHotkeyPressed()
+        => MarshalToUi(() => _ = TriggerQuickPinOverlayAsync());
 
     private async void OnSaveSnapshotNowClicked(object? sender, EventArgs e)
     {
@@ -429,6 +853,7 @@ internal sealed class TrayAppContext : ApplicationContext
 
         if (_disposed ||
             !_settings.AutoSaveEnabled ||
+            _privacyEngine.GetStatus().State != RecordingState.Active ||
             _isRestoring != 0 ||
             DateTimeOffset.UtcNow < _pauseAutoSaveUntilUtc ||
             Interlocked.CompareExchange(ref _isAutoSaving, 1, 0) != 0)
@@ -443,12 +868,19 @@ internal sealed class TrayAppContext : ApplicationContext
 
             await Task.Run(async () =>
             {
-                if (_isRestoring != 0 || DateTimeOffset.UtcNow < _pauseAutoSaveUntilUtc)
+                if (_isRestoring != 0 ||
+                    DateTimeOffset.UtcNow < _pauseAutoSaveUntilUtc ||
+                    _privacyEngine.GetStatus().State != RecordingState.Active)
                 {
                     return;
                 }
 
                 SessionSnapshot snapshot = await CaptureSnapshotAsync(1500, 1000).ConfigureAwait(false);
+                if (_privacyEngine.GetStatus().State != RecordingState.Active)
+                {
+                    return;
+                }
+
                 if (SnapshotStore.IsSnapshotEmpty(snapshot) && _store.HasSnapshotFile())
                 {
                     return;
@@ -664,6 +1096,8 @@ internal sealed class TrayAppContext : ApplicationContext
             _mainForm.Dispose();
         }
         _shutdownWindow.DestroyHandle();
+        _storageMaintenance.Dispose();
+        _telemetryMonitor.Dispose();
         _explorerCapture.Dispose();
         _browserBridge.Dispose();
         _customAppIcon?.Dispose();
@@ -698,7 +1132,12 @@ internal sealed class TrayAppContext : ApplicationContext
 
     private sealed class ShutdownMonitorWindow : NativeWindow
     {
+        private const int PauseHotkeyId = 0x1001;
+        private const int PinHotkeyId = 0x1002;
         private readonly TrayAppContext _owner;
+        private bool _wtsRegistered;
+        private bool _pauseHotkeyRegistered;
+        private bool _pinHotkeyRegistered;
 
         public ShutdownMonitorWindow(TrayAppContext owner)
         {
@@ -716,6 +1155,77 @@ internal sealed class TrayAppContext : ApplicationContext
             });
         }
 
+        internal void RegisterSystemHooks(string pauseHotkey, string pinHotkey)
+        {
+            if (Handle == 0)
+            {
+                return;
+            }
+
+            if (!_wtsRegistered)
+            {
+                _wtsRegistered = NativeMethods.WTSRegisterSessionNotification(Handle, NativeMethods.WtsNotifyForThisSession);
+            }
+
+            UpdateHotkeys(pauseHotkey, pinHotkey);
+        }
+
+        internal void UpdateHotkeys(string pauseHotkey, string pinHotkey)
+        {
+            if (Handle == 0)
+            {
+                return;
+            }
+
+            if (_pauseHotkeyRegistered)
+            {
+                NativeMethods.UnregisterHotKey(Handle, PauseHotkeyId);
+                _pauseHotkeyRegistered = false;
+            }
+
+            if (_pinHotkeyRegistered)
+            {
+                NativeMethods.UnregisterHotKey(Handle, PinHotkeyId);
+                _pinHotkeyRegistered = false;
+            }
+
+            if (TryParseHotkey(pauseHotkey, out uint pauseMods, out uint pauseVk))
+            {
+                _pauseHotkeyRegistered = NativeMethods.RegisterHotKey(Handle, PauseHotkeyId, pauseMods, pauseVk);
+            }
+
+            if (TryParseHotkey(pinHotkey, out uint pinMods, out uint pinVk))
+            {
+                _pinHotkeyRegistered = NativeMethods.RegisterHotKey(Handle, PinHotkeyId, pinMods, pinVk);
+            }
+        }
+
+        public override void DestroyHandle()
+        {
+            if (Handle != 0)
+            {
+                if (_pauseHotkeyRegistered)
+                {
+                    NativeMethods.UnregisterHotKey(Handle, PauseHotkeyId);
+                    _pauseHotkeyRegistered = false;
+                }
+
+                if (_pinHotkeyRegistered)
+                {
+                    NativeMethods.UnregisterHotKey(Handle, PinHotkeyId);
+                    _pinHotkeyRegistered = false;
+                }
+
+                if (_wtsRegistered)
+                {
+                    NativeMethods.WTSUnRegisterSessionNotification(Handle);
+                    _wtsRegistered = false;
+                }
+            }
+
+            base.DestroyHandle();
+        }
+
         protected override void WndProc(ref Message m)
         {
             if (m.Msg == NativeMethods.WmQueryEndSession)
@@ -730,6 +1240,40 @@ internal sealed class TrayAppContext : ApplicationContext
                 _owner.HandleEndSession(m.WParam != 0);
                 m.Result = 0;
                 return;
+            }
+
+            if (m.Msg == NativeMethods.WmWtsSessionChange)
+            {
+                int reason = m.WParam.ToInt32();
+                if (reason == NativeMethods.WtsSessionLock)
+                {
+                    _owner.OnSessionLockChanged(true);
+                }
+                else if (reason == NativeMethods.WtsSessionUnlock)
+                {
+                    _owner.OnSessionLockChanged(false);
+                }
+
+                m.Result = 0;
+                return;
+            }
+
+            if (m.Msg == NativeMethods.WmHotKey)
+            {
+                int hotkeyId = m.WParam.ToInt32();
+                if (hotkeyId == PauseHotkeyId)
+                {
+                    _owner.OnGlobalPauseHotkeyPressed();
+                    m.Result = 0;
+                    return;
+                }
+
+                if (hotkeyId == PinHotkeyId)
+                {
+                    _owner.OnGlobalPinHotkeyPressed();
+                    m.Result = 0;
+                    return;
+                }
             }
 
             base.WndProc(ref m);

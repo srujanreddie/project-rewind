@@ -11,7 +11,25 @@ internal static class WindowCapture
         "Progman",
         "WorkerW",
         "Shell_TrayWnd",
-        "Shell_SecondaryTrayWnd"
+        "Shell_SecondaryTrayWnd",
+        "XamlExplorerHostWindow",
+        "ForegroundStaging",
+        "MultitaskingViewFrame",
+        "TaskListThumbnailWnd"
+    };
+
+    private static readonly HashSet<string> ExcludedRecallTitles = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Task Switching",
+        "Program Manager",
+        "Windows Input Experience",
+        "Search"
+    };
+
+    private static readonly HashSet<string> ExplorerFolderClasses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "CabinetWClass",
+        "ExploreWClass"
     };
 
     private static readonly HashSet<string> ExcludedShellHosts = new(StringComparer.OrdinalIgnoreCase)
@@ -524,6 +542,109 @@ internal static class WindowCapture
         }, 0);
 
         return results;
+    }
+
+    internal static bool IsNoiseRecallTitle(string? title)
+    {
+        if (string.IsNullOrWhiteSpace(title))
+        {
+            return true;
+        }
+
+        return ExcludedRecallTitles.Contains(title.Trim());
+    }
+
+    internal static ForegroundWindowSample? TryInspectForegroundWindow(nint hwnd)
+    {
+        if (hwnd == 0 || !NativeMethods.IsWindowVisible(hwnd) || IsWindowCloaked(hwnd))
+        {
+            return null;
+        }
+
+        NativeMethods.GetWindowThreadProcessId(hwnd, out uint pid);
+        if (pid == 0 || pid == (uint)Environment.ProcessId)
+        {
+            return null;
+        }
+
+        long exStyle = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GwlExStyle).ToInt64();
+        if ((exStyle & NativeMethods.WsExToolWindow) != 0)
+        {
+            return null;
+        }
+
+        char[] classBuf = new char[256];
+        int classLen = NativeMethods.GetClassName(hwnd, classBuf, classBuf.Length);
+        string className = classLen > 0 ? new string(classBuf, 0, classLen) : string.Empty;
+        if (ExcludedWindowClasses.Contains(className))
+        {
+            return null;
+        }
+
+        string? title = TryGetWindowTitle(hwnd);
+        if (IsNoiseRecallTitle(title))
+        {
+            return null;
+        }
+
+        nint hLimited = NativeMethods.OpenProcess(NativeMethods.ProcessQueryLimitedInformation, false, pid);
+        if (hLimited == 0)
+        {
+            return null;
+        }
+
+        string? exePath;
+        string? aumid;
+        try
+        {
+            exePath = TryQueryProcessImagePath(hLimited);
+            if (string.IsNullOrWhiteSpace(exePath))
+            {
+                return null;
+            }
+
+            string fileName = Path.GetFileName(exePath);
+            bool isExplorerFolder = string.Equals(fileName, "explorer.exe", StringComparison.OrdinalIgnoreCase) &&
+                                    ExplorerFolderClasses.Contains(className);
+            if (!isExplorerFolder && ExcludedShellHosts.Contains(fileName))
+            {
+                return null;
+            }
+
+            aumid = TryGetProcessAumid(hLimited);
+        }
+        finally
+        {
+            NativeMethods.CloseHandle(hLimited);
+        }
+
+        bool isFrameHost = string.Equals(
+            Path.GetFileName(exePath),
+            "ApplicationFrameHost.exe",
+            StringComparison.OrdinalIgnoreCase);
+
+        if (isFrameHost &&
+            TryResolveFrameHostChild(hwnd, pid, out string? childExePath, out string? childAumid) &&
+            !string.IsNullOrWhiteSpace(childExePath))
+        {
+            exePath = childExePath;
+            aumid ??= childAumid;
+        }
+
+        string? docPath = InAppStateResolver.ResolveMissingArguments(
+            exePath,
+            title,
+            existingArgs: null,
+            recentEntries: Array.Empty<RecentEntry>());
+
+        return new ForegroundWindowSample(
+            hwnd,
+            pid,
+            Path.GetFileName(exePath!),
+            exePath,
+            title!,
+            docPath,
+            aumid);
     }
 
     internal static bool HasChildProcessId(nint parentHwnd, uint targetPid)

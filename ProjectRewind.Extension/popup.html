@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Project Rewind</title>
+  <style>
+    :root {
+      --bg: #121215;
+      --surface: #1b1b20;
+      --border: #2c2c35;
+      --text: #f4f4f5;
+      --muted: #a1a1aa;
+      --accent: #3b82f6;
+      --pin: #f97316;
+      --active: #22c55e;
+      --auto: #f59e0b;
+      --paused: #71717a;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 14px;
+      width: 300px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      font-size: 13px;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 12px;
+    }
+    .title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 600;
+      font-size: 14px;
+    }
+    .title-wrap img { width: 20px; height: 20px; }
+    .badge {
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      background: var(--surface);
+      border: 1px solid var(--border);
+    }
+    .badge.connected { color: var(--active); border-color: #14532d; }
+    .badge.offline { color: var(--auto); border-color: #78350f; }
+    .status-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      margin-bottom: 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-weight: 600;
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--active); }
+    .dot.auto { background: var(--auto); }
+    .dot.paused { background: var(--paused); }
+    .muted { color: var(--muted); font-size: 11px; }
+    .pin-box {
+      width: 100%;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 6px;
+      padding: 8px;
+      margin-bottom: 8px;
+      font-family: inherit;
+      font-size: 12px;
+    }
+    .btn {
+      width: 100%;
+      padding: 8px 12px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-weight: 600;
+      cursor: pointer;
+      margin-bottom: 8px;
+      text-align: center;
+    }
+    .btn:hover { background: #26262e; }
+    .btn-pin { background: var(--pin); border-color: var(--pin); color: #111; }
+    .btn-pin:hover { background: #fb923c; }
+    .btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .btn-primary:hover { background: #2563eb; }
+    .footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-top: 4px;
+    }
+    .link-btn {
+      background: none;
+      border: none;
+      color: var(--muted);
+      cursor: pointer;
+      padding: 0;
+      font-size: 12px;
+      text-decoration: underline;
+    }
+    .link-btn:hover { color: var(--text); }
+    .feedback { font-size: 11px; color: var(--active); min-height: 15px; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="title-wrap">
+      <img src="icons/icon48.png" alt="" />
+      <span>Project Rewind</span>
+    </div>
+    <span id="connBadge" class="badge offline">Connecting...</span>
+  </div>
+
+  <div class="status-card">
+    <div class="status-pill">
+      <span id="statusDot" class="dot"></span>
+      <span id="statusLabel">ACTIVE</span>
+    </div>
+    <span id="queueLabel" class="muted">Queue: 0</span>
+  </div>
+
+  <button id="togglePauseBtn" class="btn">Pause Recording</button>
+
+  <input id="pinNoteInput" class="pin-box" type="text" placeholder="Pin moment note (optional #tags)..." />
+  <button id="pinMomentBtn" class="btn btn-pin">Pin Current Moment</button>
+  <button id="openAppBtn" class="btn btn-primary">Open Desktop App</button>
+
+  <div class="footer">
+    <span id="feedback" class="feedback"></span>
+    <button id="optionsBtn" class="link-btn">Blocklist Options</button>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

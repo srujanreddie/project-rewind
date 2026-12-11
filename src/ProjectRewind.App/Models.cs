@@ -66,7 +66,8 @@ internal sealed record CapturedBrowserTab(
     bool Active,
     bool Pinned,
     int ScrollX,
-    int ScrollY);
+    int ScrollY,
+    string? Title = null);
 
 internal sealed record CapturedBrowserWindow(
     int Left,
@@ -140,7 +141,184 @@ internal sealed record SnapshotEnvelope(
 internal sealed record AppSettings(
     bool AutoSaveEnabled = true,
     int AutoSaveIntervalSeconds = 10,
-    bool MinimizeToTrayOnClose = true);
+    bool MinimizeToTrayOnClose = true,
+    int DwellDebounceSeconds = 3,
+    int IdleTimeoutSeconds = 180,
+    string PauseHotkey = "Ctrl+Shift+P",
+    string PinHotkey = "Ctrl+Shift+M",
+    int MaxStorageCapMb = 5120,
+    int RetentionDays = 30,
+    bool PrunePinnedMoments = false);
+
+internal enum RecordingState
+{
+    Active,
+    ManuallyPaused,
+    AutoPaused
+}
+
+internal sealed record RecordingStatusInfo(
+    RecordingState State,
+    string? Reason = null,
+    DateTimeOffset? ManualPauseUntilUtc = null)
+{
+    public string WireStatus => State switch
+    {
+        RecordingState.ManuallyPaused => "MANUALLY_PAUSED",
+        RecordingState.AutoPaused => "AUTO_PAUSED",
+        _ => "ACTIVE"
+    };
+}
+
+internal static class PrivacyRuleTypes
+{
+    internal const string DomainRegex = "DOMAIN_REGEX";
+    internal const string AppExe = "APP_EXE";
+    internal const string WindowTitleRegex = "WINDOW_TITLE_REGEX";
+}
+
+internal sealed record PrivacyRule(
+    long Id,
+    string RuleType,
+    string Pattern,
+    bool IsEnabled = true);
+
+internal sealed record ForegroundWindowSample(
+    nint Hwnd,
+    uint ProcessId,
+    string AppName,
+    string? ExePath,
+    string WindowTitle,
+    string? DocPath,
+    string? Aumid);
+
+internal sealed record RecallTabEntry(
+    int WindowId,
+    int TabIndex,
+    string Url,
+    string NormalizedUrl,
+    string Title,
+    string Domain,
+    bool IsActive,
+    long DwellMs = 0);
+
+internal sealed record RecallSnapshotRecord(
+    long Id,
+    long TimestampUtcMs,
+    string ActiveAppName,
+    string ActiveWindowTitle,
+    string? ActiveExePath,
+    string? ActiveDocPath,
+    long IdleDurationMs,
+    long? ContextClusterId,
+    string? ThumbnailPath,
+    long DwellMs,
+    IReadOnlyList<RecallTabEntry> BrowserTabs);
+
+internal sealed record ContextClusterSummary(
+    long Id,
+    string Label,
+    string PrimaryApp,
+    string ClusterKey,
+    string? DominantDomain,
+    long StartedUtcMs,
+    long EndedUtcMs,
+    long TotalDwellMs,
+    int SnapshotCount,
+    int LinkedTabCount);
+
+internal sealed record ContextClusterDetail(
+    ContextClusterSummary Summary,
+    IReadOnlyList<RecallSnapshotRecord> Snapshots,
+    IReadOnlyList<RecallTabEntry> UniqueTabs);
+
+internal sealed record PinnedMomentRecord(
+    long Id,
+    long SnapshotId,
+    long CreatedUtcMs,
+    string Note,
+    string? Tags,
+    long SnapshotTimestampUtcMs,
+    string ActiveAppName,
+    string ActiveWindowTitle);
+
+internal sealed record TimelineBucketItem(
+    long SnapshotId,
+    long TimestampUtcMs,
+    long DwellMs,
+    long IdleDurationMs,
+    string ActiveAppName,
+    string ActiveWindowTitle,
+    string? ClusterLabel,
+    bool HasPin);
+
+internal sealed record TimelineDayBucket(
+    DateOnly LocalDate,
+    long StartUtcMs,
+    long EndUtcMs,
+    IReadOnlyList<TimelineBucketItem> Snapshots,
+    IReadOnlyList<PinnedMomentRecord> PinnedMoments);
+
+internal sealed record RecallSearchHit(
+    long SnapshotId,
+    long TimestampUtcMs,
+    string ActiveAppName,
+    string ActiveWindowTitle,
+    string? MatchedUrl,
+    string? MatchedDomain,
+    string? PinnedNote,
+    string Snippet,
+    double Score,
+    bool IsPinned);
+
+internal sealed record DailyMetricItem(
+    string Name,
+    long DwellMs,
+    int VisitCount,
+    string? SampleUrl = null);
+
+internal sealed record DailyRecapReport(
+    DateOnly Date,
+    long TotalActiveMs,
+    IReadOnlyList<DailyMetricItem> TopDomains,
+    IReadOnlyList<DailyMetricItem> TopApps,
+    IReadOnlyList<ContextClusterSummary> Clusters,
+    IReadOnlyList<DailyMetricItem> KeyPagesVisited,
+    IReadOnlyList<PinnedMomentRecord> PinnedMoments);
+
+internal enum ExportScopeKind
+{
+    DateRange,
+    ContextCluster,
+    SearchResults,
+    PinnedMoments
+}
+
+internal enum ExportFormatKind
+{
+    Markdown,
+    Json
+}
+
+internal sealed record ExportOptions(
+    ExportScopeKind Scope,
+    ExportFormatKind Format,
+    DateOnly StartDate,
+    DateOnly EndDate,
+    long? ClusterId = null,
+    IReadOnlyList<long>? SearchSnapshotIds = null,
+    IReadOnlyList<long>? SelectedPinIds = null,
+    bool IncludeRawUrls = true,
+    bool IncludeDwellTimes = true,
+    bool IncludeDesktopApps = true);
+
+internal sealed record StorageMaintenanceReport(
+    int ExpiredSnapshotsDeleted,
+    int CapTrimmedSnapshotsDeleted,
+    int OrphanClustersDeleted,
+    int ThumbnailsDeleted,
+    long FolderBytesBefore,
+    long FolderBytesAfter);
 
 internal sealed record WorkspacePayload(
     string Name,

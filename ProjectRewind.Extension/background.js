@@ -35,7 +35,17 @@ async function getBrowserName() {
 const KEEPALIVE_ALARM = "projectrewind-keepalive";
 const SCROLL_CAPTURE_TIMEOUT_MS = 500;
 const PENDING_SCROLL_TTL_MS = 60_000;
-const RECONNECT_DELAY_MS = 2000;
+const MIN_RECONNECT_DELAY_MS = 1000;
+const MAX_RECONNECT_DELAY_MS = 30_000;
+const MAX_OFFLINE_QUEUE = 500;
+const OFFLINE_QUEUE_KEY = "projectrewind_offline_queue";
+const PRIVACY_RULES_KEY = "projectrewind_privacy_rules";
+
+const DEFAULT_EXTENSION_PRIVACY_RULES = [
+  { id: -1, ruleType: "DOMAIN_REGEX", pattern: "(/login|/signin|/checkout|accounts\\.google\\.com)", isEnabled: true },
+  { id: -2, ruleType: "DOMAIN_REGEX", pattern: "(^|\\.)(bitwarden\\.com|1password\\.com|lastpass\\.com|paypal\\.com|stripe\\.com|chase\\.com|bankofamerica\\.com|wellsfargo\\.com|citibank\\.com)$", isEnabled: true },
+  { id: -3, ruleType: "WINDOW_TITLE_REGEX", pattern: "\\b(bitwarden|1password|keepass|incognito|inprivate)\\b", isEnabled: true }
+];
 
 const VALID_WINDOW_STATES = new Set(["normal", "minimized", "maximized", "fullscreen"]);
 const STARTER_NEWTAB_URLS = new Set([
@@ -49,7 +59,43 @@ const STARTER_NEWTAB_URLS = new Set([
 
 let port = null;
 let reconnectTimer = null;
+let reconnectAttempt = 0;
+let tabSnapshotTimer = null;
 let restoreQueue = Promise.resolve();
+let storageQueue = Promise.resolve();
+let cachedPrivacyRules = DEFAULT_EXTENSION_PRIVACY_RULES;
+let cachedQueueLength = 0;
+let recordingStatus = "ACTIVE";
+let recordingReason = "";
+
+function updateActionBadge(status, reason) {
+  recordingStatus = typeof status === "string" ? status : "ACTIVE";
+  recordingReason = typeof reason === "string" ? reason : "";
+  if (!chrome.action) {
+    return;
+  }
+
+  try {
+    if (recordingStatus === "AUTO_PAUSED") {
+      void chrome.action.setBadgeText({ text: "AUTO" });
+      void chrome.action.setBadgeBackgroundColor({ color: "#D97706" });
+      void chrome.action.setTitle({
+        title: recordingReason
+          ? `Project Rewind — Auto-Paused (${recordingReason})`
+          : "Project Rewind — Auto-Paused (Privacy Rule)"
+      });
+    } else if (recordingStatus === "MANUALLY_PAUSED") {
+      void chrome.action.setBadgeText({ text: "PAUS" });
+      void chrome.action.setBadgeBackgroundColor({ color: "#6B7280" });
+      void chrome.action.setTitle({ title: "Project Rewind — Paused" });
+    } else {
+      void chrome.action.setBadgeText({ text: "" });
+      void chrome.action.setTitle({ title: "Project Rewind — Active" });
+    }
+  } catch {
+    // Ignore badge errors if action API is unavailable.
+  }
+}
 
 /** @type {Map<number, { x: number, y: number, createdAt: number }>} */
 const pendingScrolls = new Map();
@@ -94,10 +140,70 @@ function ensureAlarm() {
   chrome.alarms.create(KEEPALIVE_ALARM, { periodInMinutes: 1 });
 }
 
-function scheduleReconnect(delayMs = RECONNECT_DELAY_MS) {
+function withStorageLock(fn) {
+  storageQueue = storageQueue.then(fn, fn);
+  return storageQueue;
+}
+
+async function loadCachedPrivacyRules() {
+  try {
+    const data = await chrome.storage.local.get([PRIVACY_RULES_KEY, OFFLINE_QUEUE_KEY]);
+    if (Array.isArray(data[PRIVACY_RULES_KEY]) && data[PRIVACY_RULES_KEY].length > 0) {
+      cachedPrivacyRules = data[PRIVACY_RULES_KEY];
+    } else {
+      await chrome.storage.local.set({ [PRIVACY_RULES_KEY]: DEFAULT_EXTENSION_PRIVACY_RULES });
+      cachedPrivacyRules = DEFAULT_EXTENSION_PRIVACY_RULES;
+    }
+    if (Array.isArray(data[OFFLINE_QUEUE_KEY])) {
+      cachedQueueLength = data[OFFLINE_QUEUE_KEY].length;
+    }
+  } catch {
+    // Fallback to in-memory defaults
+  }
+}
+
+function isTabBlockedByLocalRules(tab) {
+  const rawUrl = (tab && (tab.url || tab.pendingUrl)) || "";
+  const title = (tab && tab.title) || "";
+  let domain = "";
+  try {
+    domain = new URL(rawUrl).hostname.toLowerCase();
+  } catch {
+    domain = "";
+  }
+
+  for (const rule of cachedPrivacyRules) {
+    if (!rule || rule.isEnabled === false || !rule.pattern) {
+      continue;
+    }
+    let rx;
+    try {
+      rx = new RegExp(rule.pattern, "i");
+    } catch {
+      continue;
+    }
+    if (rule.ruleType === "DOMAIN_REGEX") {
+      if ((domain && rx.test(domain)) || (rawUrl && rx.test(rawUrl))) {
+        return rule.pattern;
+      }
+    } else if (rule.ruleType === "WINDOW_TITLE_REGEX") {
+      if (title && rx.test(title)) {
+        return rule.pattern;
+      }
+    }
+  }
+  return null;
+}
+
+function scheduleReconnect(explicitDelayMs) {
   if (reconnectTimer !== null) {
     return;
   }
+  const delayMs = typeof explicitDelayMs === "number"
+    ? explicitDelayMs
+    : Math.min(MAX_RECONNECT_DELAY_MS, MIN_RECONNECT_DELAY_MS * (2 ** reconnectAttempt));
+  reconnectAttempt = Math.min(reconnectAttempt + 1, 6);
+
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null;
     connect();
@@ -116,6 +222,60 @@ function send(message) {
     scheduleReconnect();
     return false;
   }
+}
+
+async function enqueueOfflineEvent(eventObj) {
+  return withStorageLock(async () => {
+    try {
+      const data = await chrome.storage.local.get(OFFLINE_QUEUE_KEY);
+      const list = Array.isArray(data[OFFLINE_QUEUE_KEY]) ? data[OFFLINE_QUEUE_KEY] : [];
+      list.push(eventObj);
+      if (list.length > MAX_OFFLINE_QUEUE) {
+        list.splice(0, list.length - MAX_OFFLINE_QUEUE);
+      }
+      await chrome.storage.local.set({ [OFFLINE_QUEUE_KEY]: list });
+      cachedQueueLength = list.length;
+      return list.length;
+    } catch {
+      return cachedQueueLength;
+    }
+  });
+}
+
+async function flushOfflineQueue() {
+  if (!port) {
+    return;
+  }
+  return withStorageLock(async () => {
+    try {
+      const data = await chrome.storage.local.get(OFFLINE_QUEUE_KEY);
+      const list = Array.isArray(data[OFFLINE_QUEUE_KEY]) ? data[OFFLINE_QUEUE_KEY] : [];
+      if (list.length === 0) {
+        cachedQueueLength = 0;
+        return;
+      }
+
+      const remaining = [];
+      for (let i = 0; i < list.length; i++) {
+        if (!send(list[i])) {
+          remaining.push(...list.slice(i));
+          break;
+        }
+      }
+
+      await chrome.storage.local.set({ [OFFLINE_QUEUE_KEY]: remaining });
+      cachedQueueLength = remaining.length;
+    } catch {
+      // Keep queue intact on transient storage failure
+    }
+  });
+}
+
+function sendOrQueueEvent(eventObj) {
+  if (send(eventObj)) {
+    return Promise.resolve(true);
+  }
+  return enqueueOfflineEvent(eventObj).then(() => false);
 }
 
 function connect() {
@@ -137,6 +297,7 @@ function connect() {
 
   port = nextPort;
   nextPort.onMessage.addListener((msg) => {
+    reconnectAttempt = 0;
     void handleMessage(msg);
   });
   nextPort.onDisconnect.addListener(() => {
@@ -148,13 +309,10 @@ function connect() {
   });
 
   void (async () => {
+    await loadCachedPrivacyRules();
     const browser = await getBrowserName();
-    if (port === nextPort) {
-      send({
-        type: "hello",
-        browser,
-        protocolVersion: PROTOCOL_VERSION
-      });
+    if (port === nextPort && send({ type: "hello", browser, protocolVersion: PROTOCOL_VERSION })) {
+      await flushOfflineQueue();
     }
   })();
 }
@@ -165,6 +323,23 @@ async function handleMessage(msg) {
   }
   if (msg.type === "capture") {
     await handleCapture(msg.reqId);
+  } else if (msg.type === "PAUSE_STATE") {
+    const payload = msg.payload || {};
+    updateActionBadge(payload.status || "ACTIVE", payload.reason || "");
+  } else if (msg.type === "PRIVACY_RULES_SYNC") {
+    const rules = (msg.payload && Array.isArray(msg.payload.rules)) ? msg.payload.rules : null;
+    if (rules) {
+      await withStorageLock(async () => {
+        cachedPrivacyRules = rules;
+        await chrome.storage.local.set({ [PRIVACY_RULES_KEY]: rules });
+      });
+    }
+  } else if (msg.type === "RESTORE_WORKSPACE") {
+    restoreQueue = restoreQueue.then(
+      () => handleRestoreWorkspace(msg),
+      () => handleRestoreWorkspace(msg)
+    );
+    await restoreQueue;
   } else if (msg.type === "restore_window") {
     restoreQueue = restoreQueue.then(
       () => handleRestoreWindow(msg),
@@ -244,6 +419,7 @@ async function handleCapture(reqId) {
             return {
               index: typeof tab.index === "number" ? tab.index : idx,
               url: tab.url || tab.pendingUrl || "",
+              title: typeof tab.title === "string" ? tab.title : "",
               active: Boolean(tab.active),
               pinned: Boolean(tab.pinned),
               scrollX: scroll.scrollX,
@@ -802,6 +978,27 @@ async function handleRestoreWindow(msg) {
       }
     }
 
+    const groupTitle = typeof msg.groupTitle === "string" ? msg.groupTitle : null;
+    if (groupTitle && chrome.tabs && typeof chrome.tabs.group === "function" && createdWin.id != null) {
+      try {
+        const currentTabs = await chrome.tabs.query({ windowId: createdWin.id });
+        const unpinnedIds = currentTabs
+          .filter((t) => t && t.id != null && !t.pinned)
+          .map((t) => t.id);
+        if (unpinnedIds.length > 0) {
+          const groupId = await chrome.tabs.group({
+            tabIds: unpinnedIds,
+            createProperties: { windowId: createdWin.id }
+          });
+          if (chrome.tabGroups && typeof chrome.tabGroups.update === "function") {
+            await chrome.tabGroups.update(groupId, { title: groupTitle, color: "orange" });
+          }
+        }
+      } catch {
+        // Tab groups are best-effort across Chromium variants.
+      }
+    }
+
     if (closeStarterNewTabs && starterWindowIds.length > 0) {
       await closeStarterWindows(starterWindowIds, createdWin.id);
     }
@@ -824,7 +1021,235 @@ async function handleRestoreWindow(msg) {
   }
 }
 
+async function handleRestoreWorkspace(msg) {
+  const reqId = msg.reqId;
+  const payload = msg.payload || {};
+  const windows = Array.isArray(payload.windows) ? payload.windows : [];
+  const useTabGroup = payload.useTabGroup !== false;
+  const label = typeof payload.timestampLabel === "string" && payload.timestampLabel
+    ? payload.timestampLabel
+    : new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const groupTitle = useTabGroup ? `Rewind - ${label}` : null;
+
+  let restoredWindows = 0;
+  for (let i = 0; i < windows.length; i++) {
+    const win = windows[i];
+    await handleRestoreWindow({
+      reqId: `${reqId}_w${i}`,
+      window: win,
+      closeStarterNewTabs: i === 0,
+      groupTitle
+    });
+    restoredWindows++;
+  }
+
+  send({
+    version: "2.0",
+    type: "RESTORE_WORKSPACE_RESULT",
+    reqId,
+    timestamp_utc: Date.now(),
+    payload: {
+      ok: restoredWindows > 0,
+      restoredWindows
+    }
+  });
+}
+
+async function buildCleanWindowsSnapshot() {
+  const rawWindows = await chrome.windows.getAll({
+    populate: true,
+    windowTypes: ["normal"]
+  });
+
+  let activeBlockedReason = null;
+  const windows = rawWindows
+    .filter((win) => win && !win.incognito && Array.isArray(win.tabs))
+    .map((win) => {
+      const sortedTabs = [...win.tabs]
+        .filter((tab) => {
+          if (!tab || tab.incognito) {
+            return false;
+          }
+          const matchedRule = isTabBlockedByLocalRules(tab);
+          if (matchedRule) {
+            if (tab.active) {
+              activeBlockedReason = matchedRule;
+            }
+            return false;
+          }
+          return true;
+        })
+        .sort((a, b) => a.index - b.index);
+
+      return {
+        windowId: win.id ?? 0,
+        left: Math.round(win.left ?? 0),
+        top: Math.round(win.top ?? 0),
+        width: Math.round(win.width ?? 1024),
+        height: Math.round(win.height ?? 768),
+        state: VALID_WINDOW_STATES.has(win.state) ? win.state : "normal",
+        tabs: sortedTabs.map((tab, idx) => ({
+          index: typeof tab.index === "number" ? tab.index : idx,
+          url: tab.url || tab.pendingUrl || "",
+          title: typeof tab.title === "string" ? tab.title : "",
+          active: Boolean(tab.active),
+          pinned: Boolean(tab.pinned),
+          scrollX: 0,
+          scrollY: 0
+        }))
+      };
+    });
+
+  return { windows, activeBlockedReason };
+}
+
+async function pushV2TabSnapshot() {
+  if (recordingStatus === "MANUALLY_PAUSED") {
+    return;
+  }
+
+  try {
+    const { windows, activeBlockedReason } = await buildCleanWindowsSnapshot();
+    if (activeBlockedReason) {
+      updateActionBadge("AUTO_PAUSED", activeBlockedReason);
+      return;
+    }
+
+    const browser = await getBrowserName();
+    await sendOrQueueEvent({
+      version: "2.0",
+      type: "TAB_SNAPSHOT",
+      timestamp_utc: Date.now(),
+      payload: {
+        status: recordingStatus,
+        browser,
+        windows
+      }
+    });
+  } catch {
+    // Ignore transient query errors cleanly.
+  }
+}
+
+function scheduleTabSnapshotPush() {
+  if (tabSnapshotTimer !== null) {
+    clearTimeout(tabSnapshotTimer);
+  }
+  tabSnapshotTimer = setTimeout(() => {
+    tabSnapshotTimer = null;
+    void pushV2TabSnapshot();
+  }, 200);
+}
+
+chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
+  if (!request || typeof request !== "object") {
+    return false;
+  }
+
+  void (async () => {
+    await loadCachedPrivacyRules();
+
+    switch (request.command) {
+      case "GET_POPUP_STATE":
+        sendResponse({
+          connected: Boolean(port),
+          status: recordingStatus,
+          reason: recordingReason,
+          queueLength: cachedQueueLength
+        });
+        break;
+
+      case "TOGGLE_PAUSE": {
+        const sent = send({
+          version: "2.0",
+          type: "PAUSE_STATE",
+          timestamp_utc: Date.now(),
+          payload: { action: "TOGGLE" }
+        });
+        sendResponse({ ok: sent, status: recordingStatus });
+        break;
+      }
+
+      case "PIN_MOMENT": {
+        const { windows, activeBlockedReason } = await buildCleanWindowsSnapshot();
+        if (activeBlockedReason) {
+          sendResponse({ ok: false, error: `Blocked by privacy rule (${activeBlockedReason})` });
+          break;
+        }
+        const browser = await getBrowserName();
+        const sent = await sendOrQueueEvent({
+          version: "2.0",
+          type: "PIN_REQUEST",
+          timestamp_utc: Date.now(),
+          payload: {
+            note: typeof request.note === "string" ? request.note : "Pinned from browser",
+            tags: typeof request.tags === "string" ? request.tags : "",
+            browser,
+            windows
+          }
+        });
+        sendResponse({ ok: true, queued: !sent });
+        break;
+      }
+
+      case "OPEN_APP":
+        sendResponse({
+          ok: send({
+            version: "2.0",
+            type: "OPEN_APP",
+            timestamp_utc: Date.now(),
+            payload: {}
+          })
+        });
+        break;
+
+      case "GET_PRIVACY_RULES":
+        sendResponse({ rules: cachedPrivacyRules });
+        break;
+
+      case "SAVE_PRIVACY_RULES": {
+        const rules = Array.isArray(request.rules) ? request.rules : [];
+        await withStorageLock(async () => {
+          cachedPrivacyRules = rules;
+          await chrome.storage.local.set({ [PRIVACY_RULES_KEY]: rules });
+        });
+        send({
+          version: "2.0",
+          type: "PRIVACY_RULES_SYNC",
+          timestamp_utc: Date.now(),
+          payload: { rules }
+        });
+        sendResponse({ ok: true, rules });
+        break;
+      }
+
+      default:
+        sendResponse({ ok: false });
+        break;
+    }
+  })();
+
+  return true;
+});
+
+chrome.tabs.onActivated.addListener((activeInfo) => {
+  chrome.tabs.get(activeInfo.tabId, (tab) => {
+    void chrome.runtime.lastError;
+    if (!tab || tab.incognito) {
+      return;
+    }
+    scheduleTabSnapshotPush();
+  });
+});
+
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  if (tab && tab.incognito) {
+    pendingScrolls.delete(tabId);
+    return;
+  }
+  if (changeInfo.status === "complete" || typeof changeInfo.url === "string") {
+    scheduleTabSnapshotPush();
+  }
   if (changeInfo.status !== "complete") {
     return;
   }

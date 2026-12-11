@@ -44,7 +44,37 @@ internal sealed class SettingsStore
             ? settings.AutoSaveIntervalSeconds
             : 10;
 
-        return settings with { AutoSaveIntervalSeconds = interval };
+        int dwellSeconds = settings.DwellDebounceSeconds is >= 1 and <= 10
+            ? settings.DwellDebounceSeconds
+            : 3;
+
+        int idleTimeoutSeconds = settings.IdleTimeoutSeconds is >= 30 and <= 3600
+            ? settings.IdleTimeoutSeconds
+            : 180;
+
+        string hotkey = string.IsNullOrWhiteSpace(settings.PauseHotkey)
+            ? "Ctrl+Shift+P"
+            : settings.PauseHotkey.Trim();
+
+        string pinHotkey = string.IsNullOrWhiteSpace(settings.PinHotkey)
+            ? "Ctrl+Shift+M"
+            : settings.PinHotkey.Trim();
+
+        int maxCapMb = Math.Clamp(settings.MaxStorageCapMb, 500, 51_200);
+        int retentionDays = settings.RetentionDays <= 0
+            ? 0
+            : Math.Clamp(settings.RetentionDays, 1, 3650);
+
+        return settings with
+        {
+            AutoSaveIntervalSeconds = interval,
+            DwellDebounceSeconds = dwellSeconds,
+            IdleTimeoutSeconds = idleTimeoutSeconds,
+            PauseHotkey = hotkey,
+            PinHotkey = pinHotkey,
+            MaxStorageCapMb = maxCapMb,
+            RetentionDays = retentionDays
+        };
     }
 
     internal AppSettings Load()

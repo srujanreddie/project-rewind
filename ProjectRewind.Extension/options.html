@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Project Rewind — Privacy Blocklist</title>
+  <style>
+    :root {
+      --bg: #121215;
+      --surface: #1b1b20;
+      --border: #2c2c35;
+      --text: #f4f4f5;
+      --muted: #a1a1aa;
+      --accent: #3b82f6;
+      --danger: #dc2626;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0 auto;
+      max-width: 720px;
+      padding: 28px 20px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Segoe UI", system-ui, sans-serif;
+    }
+    h1 { margin: 0 0 6px; font-size: 20px; }
+    p { margin: 0 0 18px; color: var(--muted); font-size: 13px; }
+    .row {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+    select, input {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 8px 10px;
+      border-radius: 6px;
+      font-size: 13px;
+    }
+    input { flex: 1; }
+    button {
+      padding: 8px 14px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--accent);
+      color: #fff;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.danger { background: transparent; color: #fca5a5; border-color: #7f1d1d; padding: 4px 10px; }
+    .list {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+    }
+    .item:last-child { border-bottom: none; }
+    .type-tag {
+      font-size: 11px;
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: #27272f;
+      color: #93c5fd;
+    }
+    .pattern { flex: 1; font-family: Consolas, monospace; font-size: 12px; word-break: break-all; }
+    .status { margin-top: 10px; font-size: 12px; color: #fbbf24; min-height: 18px; }
+  </style>
+</head>
+<body>
+  <h1>Privacy & Domain Blocklist</h1>
+  <p>Matching domains or tab titles are never queued, transmitted, or logged—even while offline.</p>
+
+  <div class="row">
+    <select id="ruleType">
+      <option value="DOMAIN_REGEX">DOMAIN_REGEX</option>
+      <option value="WINDOW_TITLE_REGEX">WINDOW_TITLE_REGEX</option>
+    </select>
+    <input id="patternInput" type="text" placeholder="e.g. (^|\.)mybank\.com$ or /admin" />
+    <button id="addBtn">Add Rule</button>
+  </div>
+
+  <div id="rulesList" class="list"></div>
+  <div id="statusMsg" class="status"></div>
+
+  <script src="options.js"></script>
+</body>
+</html>
