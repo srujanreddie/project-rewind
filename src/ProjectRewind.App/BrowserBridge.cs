@@ -169,7 +169,11 @@ internal static class BrowserBridge
         using var stdOut = new FileStream(stdOutSafe, FileAccess.Write, bufferSize: 4096, isAsync: false);
 
         using var cts = new CancellationTokenSource();
-        using var pipe = new NamedPipeClientStream(".", PipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+        using var pipe = new NamedPipeClientStream(
+            ".",
+            PipeName,
+            PipeDirection.InOut,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
 
         try
         {
@@ -258,6 +262,11 @@ internal sealed class BrowserBridgeServer : IDisposable
 
         _ = Task.Run(AcceptLoopAsync);
     }
+
+    public bool IsBrowserConnected(string browser)
+        => !string.IsNullOrWhiteSpace(browser) &&
+           _activeByBrowser.TryGetValue(browser, out ClientConnection? conn) &&
+           conn.IsConnected;
 
     public IReadOnlyList<CapturedBrowserSession> GetCachedBrowserSessions()
         => _cachedSessions.Values
@@ -356,7 +365,7 @@ internal sealed class BrowserBridgeServer : IDisposable
             }
 
             using var delayCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            Task delayTask = Task.Delay(8000, delayCts.Token);
+            Task delayTask = Task.Delay(15000, delayCts.Token);
             Task completed = await Task.WhenAny(pending.Completion.Task, delayTask).ConfigureAwait(false);
             if (ReferenceEquals(completed, pending.Completion.Task))
             {
@@ -686,7 +695,7 @@ internal sealed class BrowserBridgeServer : IDisposable
                 }
                 catch
                 {
-                    return false;
+                    continue;
                 }
             }
 

@@ -6,9 +6,8 @@ namespace ProjectRewind.App;
 
 internal static class SessionRestorer
 {
-    private const int HwndWaitTimeoutMs = 8000;
+    private const int HwndWaitTimeoutMs = 12000;
     private const int PollIntervalMs = 100;
-    private const int ErrorElevationRequired = 740;
 
     internal static (BoundsRect ClampedScreenBounds, MonitorWorkArea TargetMonitor) ComputeMonitorClamp(
         BoundsRect savedScreenBounds,
@@ -103,6 +102,27 @@ internal static class SessionRestorer
             return null;
         }
 
+        if (!string.IsNullOrWhiteSpace(window.Aumid))
+        {
+            string exeName = Path.GetFileName(window.ExecutablePath);
+            if (!string.IsNullOrWhiteSpace(exeName) && !string.IsNullOrWhiteSpace(window.Arguments))
+            {
+                string aliasPath = Path.Combine(localAppData, "Microsoft", "WindowsApps", exeName);
+                if (fileExists(aliasPath))
+                {
+                    return new LaunchTarget(aliasPath, window.Arguments, UseShellExecute: true, WorkingDirectory: null);
+                }
+            }
+
+            return new LaunchTarget(
+                window.ExecutablePath,
+                window.Arguments,
+                UseShellExecute: false,
+                WorkingDirectory: null,
+                Aumid: window.Aumid,
+                UseActivationManager: true);
+        }
+
         if (IsWindowsAppsExecutable(window.ExecutablePath))
         {
             string exeName = Path.GetFileName(window.ExecutablePath);
@@ -113,11 +133,6 @@ internal static class SessionRestorer
                 {
                     return new LaunchTarget(aliasPath, window.Arguments, UseShellExecute: true, WorkingDirectory: null);
                 }
-            }
-
-            if (!string.IsNullOrWhiteSpace(window.Aumid))
-            {
-                return new LaunchTarget("explorer.exe", $"shell:AppsFolder\\{window.Aumid}", UseShellExecute: true, WorkingDirectory: null);
             }
 
             return null;
@@ -141,14 +156,33 @@ internal static class SessionRestorer
         int AlreadyRunningSkipped) ComputePendingLaunches(
         SessionSnapshot snapshot,
         IReadOnlyList<CapturedWindow> runningWindows,
-        IReadOnlyList<CapturedExplorerWindow> runningExplorers)
+        IReadOnlyList<CapturedExplorerWindow> runningExplorers,
+        Func<string, bool>? isBridgeBrowserOwned = null)
     {
         int skipped = 0;
+
+        bool IsOwnedBridgeBrowser(string? executablePath)
+        {
+            string? bridgeName = WindowCapture.GetBridgeBrowserName(executablePath);
+            if (bridgeName is null)
+            {
+                return false;
+            }
+
+            if (isBridgeBrowserOwned?.Invoke(bridgeName) == true)
+            {
+                return true;
+            }
+
+            return snapshot.Browsers?.Any(b =>
+                string.Equals(b.Browser, bridgeName, StringComparison.OrdinalIgnoreCase) &&
+                b.Windows.Count > 0) == true;
+        }
 
         var runningWindowCounts = new Dictionary<(string Identity, string Args), int>();
         foreach (CapturedWindow running in runningWindows)
         {
-            if (WindowCapture.IsBrowserProcessName(running.ExecutablePath))
+            if (IsOwnedBridgeBrowser(running.ExecutablePath))
             {
                 continue;
             }
@@ -160,7 +194,8 @@ internal static class SessionRestorer
         var windowsToLaunch = new List<CapturedWindow>();
         foreach (CapturedWindow saved in snapshot.Windows)
         {
-            if (WindowCapture.IsExcludedProcessName(saved.ExecutablePath))
+            if (WindowCapture.IsExcludedProcessName(saved.ExecutablePath) ||
+                IsOwnedBridgeBrowser(saved.ExecutablePath))
             {
                 continue;
             }
@@ -223,16 +258,24 @@ internal static class SessionRestorer
         BrowserBridgeServer? browserBridge = null,
         CancellationToken cancellationToken = default)
     {
-        RestoreSummary desktopSummary = Restore(snapshot, explorerCapture, cancellationToken);
+        Func<string, bool>? isBridgeBrowserOwned = browserBridge is null
+            ? null
+            : browserBridge.IsBrowserConnected;
+
+        Task<RestoreSummary> desktopTask = Task.Run(
+            () => Restore(snapshot, explorerCapture, isBridgeBrowserOwned, cancellationToken),
+            cancellationToken);
+
         if (browserBridge is null || snapshot.Browsers is null || snapshot.Browsers.Count == 0)
         {
-            return desktopSummary;
+            return await desktopTask.ConfigureAwait(false);
         }
 
-        int browserWindowsRestored = await browserBridge
-            .RestoreBrowsersAsync(snapshot.Browsers, cancellationToken)
-            .ConfigureAwait(false);
+        Task<int> browserTask = browserBridge.RestoreBrowsersAsync(snapshot.Browsers, cancellationToken);
+        await Task.WhenAll(desktopTask, browserTask).ConfigureAwait(false);
 
+        RestoreSummary desktopSummary = await desktopTask.ConfigureAwait(false);
+        int browserWindowsRestored = await browserTask.ConfigureAwait(false);
         return desktopSummary with { BrowserWindowsRestored = browserWindowsRestored };
     }
 
@@ -240,13 +283,24 @@ internal static class SessionRestorer
         SessionSnapshot snapshot,
         ExplorerCapture explorerCapture,
         CancellationToken cancellationToken = default)
+        => Restore(snapshot, explorerCapture, isBridgeBrowserOwned: null, cancellationToken);
+
+    internal static RestoreSummary Restore(
+        SessionSnapshot snapshot,
+        ExplorerCapture explorerCapture,
+        Func<string, bool>? isBridgeBrowserOwned,
+        CancellationToken cancellationToken = default)
     {
-        List<CapturedWindow> runningWindows = WindowCapture.CaptureWindows();
+        List<CapturedWindow> runningWindows = WindowCapture.CaptureWindows(isBridgeBrowserOwned);
         IReadOnlyList<CapturedExplorerWindow> runningExplorers = explorerCapture.CaptureExplorerWindows(1500);
 
         (IReadOnlyList<CapturedWindow> windowsToLaunch,
          IReadOnlyList<CapturedExplorerWindow> explorersToLaunch,
-         int alreadyRunningSkipped) = ComputePendingLaunches(snapshot, runningWindows, runningExplorers);
+         int alreadyRunningSkipped) = ComputePendingLaunches(
+            snapshot,
+            runningWindows,
+            runningExplorers,
+            isBridgeBrowserOwned);
 
         IReadOnlyList<MonitorWorkArea> monitors = WindowCapture.GetMonitorWorkAreas();
 
@@ -266,9 +320,31 @@ internal static class SessionRestorer
                 continue;
             }
 
-            HashSet<nint> beforeHwnds = CaptureCurrentAppHwnds();
-            Process? started = TryStartProcess(target);
-            if (started is null)
+            HashSet<nint> beforeHwnds = CaptureCurrentAppHwnds(isBridgeBrowserOwned);
+            Process? started = null;
+            uint activatedPid = 0;
+            bool launched = false;
+
+            if (target.UseActivationManager && !string.IsNullOrWhiteSpace(target.Aumid))
+            {
+                launched = TryActivateApplication(target.Aumid, target.Arguments, out activatedPid);
+                if (!launched)
+                {
+                    started = TryStartProcess(new LaunchTarget(
+                        "explorer.exe",
+                        $"shell:AppsFolder\\{target.Aumid}",
+                        UseShellExecute: true,
+                        WorkingDirectory: null));
+                    launched = started is not null;
+                }
+            }
+            else
+            {
+                started = TryStartProcess(target);
+                launched = started is not null;
+            }
+
+            if (!launched)
             {
                 missingOrFailed++;
                 continue;
@@ -276,7 +352,8 @@ internal static class SessionRestorer
 
             try
             {
-                nint hwnd = WaitForNewAppWindow(started, window, beforeHwnds, cancellationToken);
+                int waitPid = activatedPid > 0 ? (int)activatedPid : GetSafeProcessId(started);
+                nint hwnd = WaitForNewAppWindow(waitPid, window, beforeHwnds, isBridgeBrowserOwned, cancellationToken);
                 if (hwnd == 0)
                 {
                     missingOrFailed++;
@@ -291,7 +368,7 @@ internal static class SessionRestorer
             }
             finally
             {
-                started.Dispose();
+                started?.Dispose();
             }
         }
 
@@ -382,7 +459,7 @@ internal static class SessionRestorer
         {
             return Process.Start(psi);
         }
-        catch (Win32Exception ex) when (!target.UseShellExecute && ex.NativeErrorCode != NativeMethods.ErrorAccessDenied && ex.NativeErrorCode != ErrorElevationRequired)
+        catch (Win32Exception ex) when (!target.UseShellExecute && ex.NativeErrorCode != NativeMethods.ErrorAccessDenied)
         {
             try
             {
@@ -400,28 +477,70 @@ internal static class SessionRestorer
         }
     }
 
-    private static HashSet<nint> CaptureCurrentAppHwnds()
-        => WindowCapture.CaptureWindows()
+    private static bool TryActivateApplication(string aumid, string? arguments, out uint processId)
+    {
+        processId = 0;
+        object? managerObj = null;
+        try
+        {
+            Type? mgrType = Type.GetTypeFromCLSID(NativeMethods.ClsidApplicationActivationManager);
+            if (mgrType is null)
+            {
+                return false;
+            }
+
+            managerObj = Activator.CreateInstance(mgrType);
+            if (managerObj is not NativeMethods.IApplicationActivationManager manager)
+            {
+                return false;
+            }
+
+            int hr = manager.ActivateApplication(aumid, arguments, 0, out processId);
+            return hr >= 0;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            if (managerObj is not null && Marshal.IsComObject(managerObj))
+            {
+                Marshal.FinalReleaseComObject(managerObj);
+            }
+        }
+    }
+
+    private static int GetSafeProcessId(Process? proc)
+    {
+        if (proc is null)
+        {
+            return -1;
+        }
+
+        try
+        {
+            return proc.Id;
+        }
+        catch
+        {
+            return -1;
+        }
+    }
+
+    private static HashSet<nint> CaptureCurrentAppHwnds(Func<string, bool>? isBridgeBrowserOwned)
+        => WindowCapture.CaptureWindows(isBridgeBrowserOwned)
             .Select(w => w.Hwnd)
             .Where(h => h != 0)
             .ToHashSet();
 
     private static nint WaitForNewAppWindow(
-        Process startedProc,
+        int startedPid,
         CapturedWindow target,
         HashSet<nint> beforeHwnds,
+        Func<string, bool>? isBridgeBrowserOwned,
         CancellationToken cancellationToken)
     {
-        int startedPid;
-        try
-        {
-            startedPid = startedProc.Id;
-        }
-        catch
-        {
-            startedPid = -1;
-        }
-
         string expectedFileName = Path.GetFileName(target.ExecutablePath);
         var sw = Stopwatch.StartNew();
 
@@ -429,7 +548,7 @@ internal static class SessionRestorer
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            List<CapturedWindow> current = WindowCapture.CaptureWindows();
+            List<CapturedWindow> current = WindowCapture.CaptureWindows(isBridgeBrowserOwned);
             foreach (CapturedWindow candidate in current)
             {
                 if (candidate.Hwnd == 0 || beforeHwnds.Contains(candidate.Hwnd))
@@ -437,8 +556,9 @@ internal static class SessionRestorer
                     continue;
                 }
 
-                _ = NativeMethods.GetWindowThreadProcessId(candidate.Hwnd, out uint pid);
-                if (startedPid > 0 && pid == (uint)startedPid)
+                NativeMethods.GetWindowThreadProcessId(candidate.Hwnd, out uint pid);
+                if (startedPid > 0 &&
+                    (pid == (uint)startedPid || WindowCapture.HasChildProcessId(candidate.Hwnd, (uint)startedPid)))
                 {
                     return candidate.Hwnd;
                 }
@@ -508,18 +628,63 @@ internal static class SessionRestorer
             return false;
         }
 
-        // Re-apply once briefly if the target window overrides its initial frame on startup (e.g. WinUI3 Notepad).
-        cancellationToken.ThrowIfCancellationRequested();
-        Thread.Sleep(150);
-        if (WindowCapture.TryGetWindowPlacementBounds(hwnd, out BoundsRect actual, out int actualShowCmd))
+        (BoundsRect clamped, _) = ComputeMonitorClamp(savedScreenBounds, monitors);
+        int normalizedShowCmd = WindowCapture.NormalizeShowCmd((uint)showCmd);
+
+        if (normalizedShowCmd == NativeMethods.SwShowNormal)
         {
-            (BoundsRect clamped, _) = ComputeMonitorClamp(savedScreenBounds, monitors);
-            if (actual != clamped || actualShowCmd != WindowCapture.NormalizeShowCmd((uint)showCmd))
+            ApplySetWindowPosIfNeeded(hwnd, clamped);
+        }
+
+        // Re-apply at 150ms and 500ms if Electron/WinUI3/Chromium apps override startup bounds.
+        foreach (int delayMs in new[] { 150, 350 })
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Thread.Sleep(delayMs);
+
+            bool placementMismatch = WindowCapture.TryGetWindowPlacementBounds(hwnd, out BoundsRect actual, out int actualShowCmd) &&
+                                     (actual != clamped || actualShowCmd != normalizedShowCmd);
+            bool normalRectMismatch = normalizedShowCmd == NativeMethods.SwShowNormal &&
+                                      IsWindowRectMismatched(hwnd, clamped);
+
+            if (placementMismatch || normalRectMismatch)
             {
                 NativeMethods.SetWindowPlacement(hwnd, ref wp);
+                if (normalizedShowCmd == NativeMethods.SwShowNormal)
+                {
+                    ApplySetWindowPosIfNeeded(hwnd, clamped);
+                }
             }
         }
 
         return true;
+    }
+
+    private static bool IsWindowRectMismatched(nint hwnd, BoundsRect expected)
+    {
+        if (!NativeMethods.GetWindowRect(hwnd, out NativeMethods.RECT rect))
+        {
+            return false;
+        }
+
+        return rect.Left != expected.Left ||
+               rect.Top != expected.Top ||
+               rect.Width != expected.Width ||
+               rect.Height != expected.Height;
+    }
+
+    private static void ApplySetWindowPosIfNeeded(nint hwnd, BoundsRect clamped)
+    {
+        if (IsWindowRectMismatched(hwnd, clamped))
+        {
+            NativeMethods.SetWindowPos(
+                hwnd,
+                0,
+                clamped.Left,
+                clamped.Top,
+                clamped.Width,
+                clamped.Height,
+                NativeMethods.SwpNoZOrder | NativeMethods.SwpNoActivate);
+        }
     }
 }

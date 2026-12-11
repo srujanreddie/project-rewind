@@ -17,18 +17,35 @@ public sealed class WindowFilterTests
         ExecutablePath: @"C:\Tools\MyApp.exe");
 
     [Fact]
-    public void ShouldIncludeWindow_AcceptsNormalAppAndOwnedAppWindow()
+    public void ShouldIncludeWindow_AcceptsNormalAppsThirdPartyBrowsersUwpFramesAndUnownedBridgeBrowsers()
     {
-        Assert.True(WindowCapture.ShouldIncludeWindow(CreateValidCandidate()));
-        Assert.True(WindowCapture.ShouldIncludeWindow(CreateValidCandidate() with
+        WindowCandidate valid = CreateValidCandidate();
+
+        Assert.True(WindowCapture.ShouldIncludeWindow(valid));
+        Assert.True(WindowCapture.ShouldIncludeWindow(valid with
         {
             HasOwner = true,
             ExStyle = NativeMethods.WsExAppWindow
         }));
+
+        Assert.True(WindowCapture.ShouldIncludeWindow(valid with { ExecutablePath = @"C:\Windows\System32\ApplicationFrameHost.exe" }));
+        Assert.True(WindowCapture.ShouldIncludeWindow(valid with { ExecutablePath = @"C:\Program Files\Mozilla Firefox\firefox.exe" }));
+        Assert.True(WindowCapture.ShouldIncludeWindow(valid with { ExecutablePath = @"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe" }));
+        Assert.True(WindowCapture.ShouldIncludeWindow(valid with { ExecutablePath = @"C:\Users\Demo\AppData\Local\Programs\Opera\opera.exe" }));
+        Assert.True(WindowCapture.ShouldIncludeWindow(valid with { ExecutablePath = @"C:\Users\Demo\AppData\Local\Vivaldi\Application\vivaldi.exe" }));
+        Assert.True(WindowCapture.ShouldIncludeWindow(valid with { ExecutablePath = @"C:\Users\Demo\AppData\Local\Arc\Application\arc.exe" }));
+
+        WindowCandidate chrome = valid with { ExecutablePath = @"C:\Program Files\Google\Chrome\Application\chrome.exe" };
+        WindowCandidate edge = valid with { ExecutablePath = @"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" };
+
+        Assert.True(WindowCapture.ShouldIncludeWindow(chrome));
+        Assert.True(WindowCapture.ShouldIncludeWindow(edge));
+        Assert.True(WindowCapture.ShouldIncludeWindow(chrome, _ => false));
+        Assert.True(WindowCapture.ShouldIncludeWindow(edge, _ => false));
     }
 
     [Fact]
-    public void ShouldIncludeWindow_RejectsOwnPidToolWindowOwnedPopupZeroRectCloakedAndShellOrBrowsers()
+    public void ShouldIncludeWindow_RejectsOwnPidToolWindowOwnedPopupZeroRectCloakedShellAndBridgeOwnedBrowsers()
     {
         WindowCandidate valid = CreateValidCandidate();
 
@@ -39,12 +56,15 @@ public sealed class WindowFilterTests
         Assert.False(WindowCapture.ShouldIncludeWindow(valid with { CloakedFlags = 1 }));
         Assert.False(WindowCapture.ShouldIncludeWindow(valid with { ClassName = "Progman" }));
         Assert.False(WindowCapture.ShouldIncludeWindow(valid with { ClassName = "Shell_TrayWnd" }));
-        Assert.False(WindowCapture.ShouldIncludeWindow(valid with { ExecutablePath = @"C:\Windows\System32\ApplicationFrameHost.exe" }));
         Assert.False(WindowCapture.ShouldIncludeWindow(valid with { ExecutablePath = @"C:\Windows\SystemApps\ShellExperienceHost_cw5n1h2txyewy\ShellExperienceHost.exe" }));
         Assert.False(WindowCapture.ShouldIncludeWindow(valid with { ExecutablePath = @"C:\Windows\explorer.exe" }));
-        Assert.False(WindowCapture.ShouldIncludeWindow(valid with { ExecutablePath = @"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" }));
-        Assert.False(WindowCapture.ShouldIncludeWindow(valid with { ExecutablePath = @"C:\Program Files\Google\Chrome\Application\chrome.exe" }));
-        Assert.False(WindowCapture.ShouldIncludeWindow(valid with { ExecutablePath = @"C:\Program Files\Mozilla Firefox\firefox.exe" }));
+
+        WindowCandidate chrome = valid with { ExecutablePath = @"C:\Program Files\Google\Chrome\Application\chrome.exe" };
+        WindowCandidate edge = valid with { ExecutablePath = @"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" };
+
+        Assert.False(WindowCapture.ShouldIncludeWindow(chrome, b => b == "chrome"));
+        Assert.False(WindowCapture.ShouldIncludeWindow(edge, b => b == "edge"));
+        Assert.True(WindowCapture.ShouldIncludeWindow(chrome, b => b == "edge"));
     }
 
     [Theory]
@@ -59,13 +79,30 @@ public sealed class WindowFilterTests
     }
 
     [Fact]
-    public void ResolveLaunchTarget_HandlesWindowsAppsAliasThenAumidFallbackAndDesktopApps()
+    public void SanitizeCapturedArguments_StripsTransientFlagsAndPreservesUserArguments()
+    {
+        const string dirtyArgs =
+            "-ServerName:App.AppX123.mca -Embedding --mojo-platform-channel-handle=42 " +
+            "\"C:\\Projects\\My App\" --squirrel-firstrun --enable-crashpad " +
+            "--original-process-start-time=999 --type=renderer --new-window";
+
+        Assert.Equal(
+            "\"C:\\Projects\\My App\" --new-window",
+            WindowCapture.SanitizeCapturedArguments(dirtyArgs));
+
+        Assert.Null(WindowCapture.SanitizeCapturedArguments("-ServerName:App.AppX123.mca -Embedding --enable-crashpad"));
+        Assert.Null(WindowCapture.SanitizeCapturedArguments("   "));
+        Assert.Null(WindowCapture.SanitizeCapturedArguments(null));
+    }
+
+    [Fact]
+    public void ResolveLaunchTarget_UsesAliasOnlyWithArgsOtherwiseActivatesByAumidAndResolvesDesktopApps()
     {
         const string localAppData = @"C:\Users\Demo\AppData\Local";
         const string windowsAppsNotepad = @"C:\Program Files\WindowsApps\Microsoft.WindowsNotepad_11.2401_x64__8wekyb3d8bbwe\Notepad\Notepad.exe";
         string expectedAlias = Path.Combine(localAppData, "Microsoft", "WindowsApps", "Notepad.exe");
 
-        var uwpNotepad = new CapturedWindow(
+        var uwpWithArgs = new CapturedWindow(
             ExecutablePath: windowsAppsNotepad,
             Arguments: @"C:\temp\notes.txt",
             CommandLineUnavailable: false,
@@ -74,7 +111,7 @@ public sealed class WindowFilterTests
             ShowCmd: NativeMethods.SwShowNormal);
 
         LaunchTarget? aliasTarget = SessionRestorer.ResolveLaunchTarget(
-            uwpNotepad,
+            uwpWithArgs,
             fileExists: path => string.Equals(path, expectedAlias, StringComparison.OrdinalIgnoreCase),
             localAppData: localAppData);
 
@@ -82,16 +119,27 @@ public sealed class WindowFilterTests
         Assert.Equal(expectedAlias, aliasTarget.FileName);
         Assert.Equal(@"C:\temp\notes.txt", aliasTarget.Arguments);
         Assert.True(aliasTarget.UseShellExecute);
+        Assert.False(aliasTarget.UseActivationManager);
 
-        LaunchTarget? aumidTarget = SessionRestorer.ResolveLaunchTarget(
-            uwpNotepad,
+        LaunchTarget? missingAliasTarget = SessionRestorer.ResolveLaunchTarget(
+            uwpWithArgs,
             fileExists: _ => false,
             localAppData: localAppData);
 
-        Assert.NotNull(aumidTarget);
-        Assert.Equal("explorer.exe", aumidTarget.FileName);
-        Assert.Equal(@"shell:AppsFolder\Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", aumidTarget.Arguments);
-        Assert.True(aumidTarget.UseShellExecute);
+        Assert.NotNull(missingAliasTarget);
+        Assert.True(missingAliasTarget.UseActivationManager);
+        Assert.Equal(uwpWithArgs.Aumid, missingAliasTarget.Aumid);
+        Assert.False(missingAliasTarget.UseShellExecute);
+
+        LaunchTarget? emptyArgsUwpTarget = SessionRestorer.ResolveLaunchTarget(
+            uwpWithArgs with { Arguments = null },
+            fileExists: path => string.Equals(path, expectedAlias, StringComparison.OrdinalIgnoreCase),
+            localAppData: localAppData);
+
+        Assert.NotNull(emptyArgsUwpTarget);
+        Assert.True(emptyArgsUwpTarget.UseActivationManager);
+        Assert.Equal(uwpWithArgs.Aumid, emptyArgsUwpTarget.Aumid);
+        Assert.False(emptyArgsUwpTarget.UseShellExecute);
 
         var desktopApp = new CapturedWindow(
             ExecutablePath: @"C:\Tools\Code\editor.exe",
@@ -110,6 +158,7 @@ public sealed class WindowFilterTests
         Assert.Equal(desktopApp.ExecutablePath, desktopTarget.FileName);
         Assert.Equal("--new-window", desktopTarget.Arguments);
         Assert.False(desktopTarget.UseShellExecute);
+        Assert.False(desktopTarget.UseActivationManager);
         Assert.Equal(@"C:\Tools\Code", desktopTarget.WorkingDirectory);
     }
 
@@ -129,11 +178,7 @@ public sealed class WindowFilterTests
                 new CapturedExplorerWindow(@"C:\Projects\Other", bounds, NativeMethods.SwShowNormal)
             ]);
 
-        var runningWindows = new List<CapturedWindow>
-        {
-            appA,
-            new(@"C:\Program Files\Google\Chrome\Application\chrome.exe", null, false, null, bounds, NativeMethods.SwShowNormal)
-        };
+        var runningWindows = new List<CapturedWindow> { appA };
         var runningExplorers = new List<CapturedExplorerWindow>
         {
             new(@"c:\projects\demo", bounds, NativeMethods.SwShowNormal)
@@ -147,6 +192,39 @@ public sealed class WindowFilterTests
         Assert.Equal([appA, appB], windowsToLaunch);
         Assert.Single(explorersToLaunch);
         Assert.Equal(@"C:\Projects\Other", explorersToLaunch[0].FolderPath);
+    }
+
+    [Fact]
+    public void ComputePendingLaunches_ExcludesBridgeOwnedChromeWhileKeepingThirdPartyBrowsers()
+    {
+        var bounds = new BoundsRect(0, 0, 800, 600);
+        var chrome = new CapturedWindow(@"C:\Program Files\Google\Chrome\Application\chrome.exe", null, false, null, bounds, NativeMethods.SwShowNormal);
+        var brave = new CapturedWindow(@"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe", null, false, null, bounds, NativeMethods.SwShowNormal);
+        var firefox = new CapturedWindow(@"C:\Program Files\Mozilla Firefox\firefox.exe", null, false, null, bounds, NativeMethods.SwShowNormal);
+
+        var chromeBridgeSession = new CapturedBrowserSession(
+            "chrome",
+            [new CapturedBrowserWindow(0, 0, 1000, 700, "normal", [new CapturedBrowserTab(0, "https://example.com", true, false, 0, 0)])]);
+
+        var snapOwnedBySnapshot = new SessionSnapshot(
+            DateTimeOffset.UtcNow,
+            Windows: [chrome, brave, firefox],
+            ExplorerWindows: [],
+            Browsers: [chromeBridgeSession]);
+
+        (IReadOnlyList<CapturedWindow> fromSnapshotBrowsers, _, _) = SessionRestorer.ComputePendingLaunches(
+            snapOwnedBySnapshot,
+            runningWindows: [],
+            runningExplorers: []);
+        Assert.Equal([brave, firefox], fromSnapshotBrowsers);
+
+        var snapOwnedByPredicate = snapOwnedBySnapshot with { Browsers = null };
+        (IReadOnlyList<CapturedWindow> fromPredicate, _, _) = SessionRestorer.ComputePendingLaunches(
+            snapOwnedByPredicate,
+            runningWindows: [],
+            runningExplorers: [],
+            isBridgeBrowserOwned: browser => browser == "chrome");
+        Assert.Equal([brave, firefox], fromPredicate);
     }
 
     [Theory]

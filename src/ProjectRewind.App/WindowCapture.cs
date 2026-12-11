@@ -17,14 +17,12 @@ internal static class WindowCapture
     private static readonly HashSet<string> ExcludedShellHosts = new(StringComparer.OrdinalIgnoreCase)
     {
         "explorer.exe",
-        "ApplicationFrameHost.exe",
         "ShellExperienceHost.exe",
         "StartMenuExperienceHost.exe",
         "SearchHost.exe",
         "SearchApp.exe",
         "TextInputHost.exe",
         "LockApp.exe",
-        "SystemSettings.exe",
         "Widgets.exe",
         "WidgetService.exe",
         "ScreenClippingHost.exe",
@@ -35,16 +33,26 @@ internal static class WindowCapture
         "ctfmon.exe"
     };
 
-    private static readonly HashSet<string> ExcludedBrowsers = new(StringComparer.OrdinalIgnoreCase)
+    internal static string? GetBridgeBrowserName(string? executablePathOrName)
     {
-        "chrome.exe",
-        "msedge.exe",
-        "firefox.exe",
-        "brave.exe",
-        "vivaldi.exe",
-        "opera.exe",
-        "arc.exe"
-    };
+        if (string.IsNullOrWhiteSpace(executablePathOrName))
+        {
+            return null;
+        }
+
+        string fileName = Path.GetFileName(executablePathOrName);
+        if (string.Equals(fileName, "chrome.exe", StringComparison.OrdinalIgnoreCase))
+        {
+            return "chrome";
+        }
+
+        if (string.Equals(fileName, "msedge.exe", StringComparison.OrdinalIgnoreCase))
+        {
+            return "edge";
+        }
+
+        return null;
+    }
 
     internal static bool IsExcludedProcessName(string? executablePathOrName)
     {
@@ -54,21 +62,12 @@ internal static class WindowCapture
         }
 
         string fileName = Path.GetFileName(executablePathOrName);
-        return ExcludedShellHosts.Contains(fileName) || ExcludedBrowsers.Contains(fileName);
+        return ExcludedShellHosts.Contains(fileName);
     }
 
-    internal static bool IsBrowserProcessName(string? executablePathOrName)
-    {
-        if (string.IsNullOrWhiteSpace(executablePathOrName))
-        {
-            return false;
-        }
-
-        string fileName = Path.GetFileName(executablePathOrName);
-        return ExcludedBrowsers.Contains(fileName);
-    }
-
-    internal static bool ShouldIncludeWindow(WindowCandidate candidate)
+    internal static bool ShouldIncludeWindow(
+        WindowCandidate candidate,
+        Func<string, bool>? isBridgeBrowserOwned = null)
     {
         if (!candidate.IsVisible || candidate.CloakedFlags != 0)
         {
@@ -105,7 +104,76 @@ internal static class WindowCapture
             return false;
         }
 
+        if (isBridgeBrowserOwned is not null &&
+            GetBridgeBrowserName(candidate.ExecutablePath) is string bridgeName &&
+            isBridgeBrowserOwned(bridgeName))
+        {
+            return false;
+        }
+
         return true;
+    }
+
+    internal static string? SanitizeCapturedArguments(string? args)
+    {
+        if (string.IsNullOrWhiteSpace(args))
+        {
+            return null;
+        }
+
+        var tokens = new List<string>();
+        int i = 0;
+        int len = args.Length;
+
+        while (i < len)
+        {
+            while (i < len && char.IsWhiteSpace(args[i]))
+            {
+                i++;
+            }
+
+            if (i >= len)
+            {
+                break;
+            }
+
+            int start = i;
+            bool inQuotes = false;
+            while (i < len)
+            {
+                char ch = args[i];
+                if (ch == '"')
+                {
+                    inQuotes = !inQuotes;
+                }
+                else if (!inQuotes && char.IsWhiteSpace(ch))
+                {
+                    break;
+                }
+
+                i++;
+            }
+
+            string token = args[start..i];
+            if (!IsTransientInternalFlag(token))
+            {
+                tokens.Add(token);
+            }
+        }
+
+        return tokens.Count == 0 ? null : string.Join(' ', tokens);
+    }
+
+    private static bool IsTransientInternalFlag(string token)
+    {
+        string unquoted = token.Trim('"');
+        return unquoted.StartsWith("-ServerName:", StringComparison.OrdinalIgnoreCase) ||
+               unquoted.Equals("-Embedding", StringComparison.OrdinalIgnoreCase) ||
+               unquoted.StartsWith("--mojo-platform-channel-handle=", StringComparison.OrdinalIgnoreCase) ||
+               unquoted.Equals("--squirrel-firstrun", StringComparison.OrdinalIgnoreCase) ||
+               unquoted.Equals("--enable-crashpad", StringComparison.OrdinalIgnoreCase) ||
+               unquoted.StartsWith("--original-process-start-time=", StringComparison.OrdinalIgnoreCase) ||
+               unquoted.StartsWith("--type=", StringComparison.OrdinalIgnoreCase);
     }
 
     internal static string? ExtractArguments(string? commandLine, string? executablePath = null)
@@ -277,7 +345,7 @@ internal static class WindowCapture
         return monitors;
     }
 
-    internal static List<CapturedWindow> CaptureWindows()
+    internal static List<CapturedWindow> CaptureWindows(Func<string, bool>? isBridgeBrowserOwned = null)
     {
         var results = new List<CapturedWindow>();
         uint currentPid = (uint)Environment.ProcessId;
@@ -340,7 +408,7 @@ internal static class WindowCapture
                     className,
                     exePath);
 
-                if (!ShouldIncludeWindow(candidate) || string.IsNullOrWhiteSpace(exePath))
+                if (!ShouldIncludeWindow(candidate, isBridgeBrowserOwned) || string.IsNullOrWhiteSpace(exePath))
                 {
                     return true;
                 }
@@ -352,13 +420,44 @@ internal static class WindowCapture
                 NativeMethods.CloseHandle(hLimited);
             }
 
+            bool isFrameHost = string.Equals(
+                Path.GetFileName(exePath),
+                "ApplicationFrameHost.exe",
+                StringComparison.OrdinalIgnoreCase);
+
+            if (isFrameHost)
+            {
+                if (!TryResolveFrameHostChild(hwnd, pid, out string? childExePath, out string? childAumid) ||
+                    string.IsNullOrWhiteSpace(childAumid))
+                {
+                    return true;
+                }
+
+                if (!TryGetWindowPlacementBounds(hwnd, out BoundsRect frameBounds, out int frameShowCmd))
+                {
+                    return true;
+                }
+
+                results.Add(new CapturedWindow(
+                    childExePath ?? exePath,
+                    Arguments: null,
+                    CommandLineUnavailable: false,
+                    Aumid: childAumid,
+                    frameBounds,
+                    frameShowCmd)
+                {
+                    Hwnd = hwnd
+                });
+                return true;
+            }
+
             if (!TryGetWindowPlacementBounds(hwnd, out BoundsRect normalBounds, out int showCmd))
             {
                 return true;
             }
 
             string? commandLine = TryReadProcessCommandLine(pid, out bool accessDenied);
-            string? args = accessDenied ? null : ExtractArguments(commandLine, exePath);
+            string? args = accessDenied ? null : SanitizeCapturedArguments(ExtractArguments(commandLine, exePath));
 
             results.Add(new CapturedWindow(
                 exePath,
@@ -375,6 +474,78 @@ internal static class WindowCapture
         }, 0);
 
         return results;
+    }
+
+    internal static bool HasChildProcessId(nint parentHwnd, uint targetPid)
+    {
+        if (parentHwnd == 0 || targetPid == 0)
+        {
+            return false;
+        }
+
+        bool found = false;
+        NativeMethods.EnumChildWindows(parentHwnd, (nint childHwnd, nint lParam) =>
+        {
+            NativeMethods.GetWindowThreadProcessId(childHwnd, out uint childPid);
+            if (childPid == targetPid)
+            {
+                found = true;
+                return false;
+            }
+
+            return true;
+        }, 0);
+
+        return found;
+    }
+
+    private static bool TryResolveFrameHostChild(
+        nint frameHwnd,
+        uint framePid,
+        out string? childExePath,
+        out string? childAumid)
+    {
+        string? foundExe = null;
+        string? foundAumid = null;
+        bool found = false;
+
+        NativeMethods.EnumChildWindows(frameHwnd, (nint childHwnd, nint lParam) =>
+        {
+            NativeMethods.GetWindowThreadProcessId(childHwnd, out uint childPid);
+            if (childPid == 0 || childPid == framePid)
+            {
+                return true;
+            }
+
+            nint hChild = NativeMethods.OpenProcess(NativeMethods.ProcessQueryLimitedInformation, false, childPid);
+            if (hChild == 0)
+            {
+                return true;
+            }
+
+            try
+            {
+                string? exe = TryQueryProcessImagePath(hChild);
+                string? aumid = TryGetProcessAumid(hChild);
+                if (!string.IsNullOrWhiteSpace(aumid))
+                {
+                    foundExe = exe;
+                    foundAumid = aumid;
+                    found = true;
+                    return false;
+                }
+            }
+            finally
+            {
+                NativeMethods.CloseHandle(hChild);
+            }
+
+            return true;
+        }, 0);
+
+        childExePath = foundExe;
+        childAumid = foundAumid;
+        return found;
     }
 
     internal static string? TryGetExecutablePathForPid(uint pid)

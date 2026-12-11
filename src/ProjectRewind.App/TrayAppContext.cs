@@ -21,6 +21,7 @@ internal sealed class TrayAppContext : ApplicationContext
 
     private int _isAutoSaving;
     private int _isRestoring;
+    private DateTimeOffset _pauseAutoSaveUntilUtc = DateTimeOffset.MinValue;
     private bool _savedOnQueryEndSession;
     private bool _disposed;
 
@@ -64,7 +65,7 @@ internal sealed class TrayAppContext : ApplicationContext
 
     private SessionSnapshot CaptureSnapshotForShutdown(int explorerTimeoutMs)
     {
-        List<CapturedWindow> windows = WindowCapture.CaptureWindows();
+        List<CapturedWindow> windows = WindowCapture.CaptureWindows(_browserBridge.IsBrowserConnected);
         IReadOnlyList<CapturedExplorerWindow> explorers = _explorerCapture.CaptureExplorerWindows(explorerTimeoutMs);
         IReadOnlyList<CapturedBrowserSession> browsers = _browserBridge.GetCachedBrowserSessions();
         return new SessionSnapshot(
@@ -77,9 +78,15 @@ internal sealed class TrayAppContext : ApplicationContext
     private async Task<SessionSnapshot> CaptureSnapshotAsync(int explorerTimeoutMs, int browserTimeoutMs)
     {
         Task<IReadOnlyList<CapturedBrowserSession>> browserTask = _browserBridge.CaptureBrowsersAsync(browserTimeoutMs);
-        List<CapturedWindow> windows = WindowCapture.CaptureWindows();
-        IReadOnlyList<CapturedExplorerWindow> explorers = _explorerCapture.CaptureExplorerWindows(explorerTimeoutMs);
         IReadOnlyList<CapturedBrowserSession> browsers = await browserTask.ConfigureAwait(false);
+        HashSet<string> capturedBrowsers = browsers
+            .Where(b => b.Windows.Count > 0)
+            .Select(b => b.Browser)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        List<CapturedWindow> windows = WindowCapture.CaptureWindows(
+            browser => _browserBridge.IsBrowserConnected(browser) || capturedBrowsers.Contains(browser));
+        IReadOnlyList<CapturedExplorerWindow> explorers = _explorerCapture.CaptureExplorerWindows(explorerTimeoutMs);
         return new SessionSnapshot(
             DateTimeOffset.UtcNow,
             windows,
@@ -94,7 +101,10 @@ internal sealed class TrayAppContext : ApplicationContext
 
     private async void OnAutoSaveTimerTick(object? sender, EventArgs e)
     {
-        if (_disposed || Interlocked.CompareExchange(ref _isAutoSaving, 1, 0) != 0)
+        if (_disposed ||
+            _isRestoring != 0 ||
+            DateTimeOffset.UtcNow < _pauseAutoSaveUntilUtc ||
+            Interlocked.CompareExchange(ref _isAutoSaving, 1, 0) != 0)
         {
             return;
         }
@@ -103,6 +113,11 @@ internal sealed class TrayAppContext : ApplicationContext
         {
             await Task.Run(async () =>
             {
+                if (_isRestoring != 0 || DateTimeOffset.UtcNow < _pauseAutoSaveUntilUtc)
+                {
+                    return;
+                }
+
                 SessionSnapshot snapshot = await CaptureSnapshotAsync(1500, 1000).ConfigureAwait(false);
                 // Do not wipe a non-empty saved session on logon if no windows are open yet.
                 if (IsSnapshotEmpty(snapshot) && _store.HasSnapshotFile())
@@ -133,6 +148,10 @@ internal sealed class TrayAppContext : ApplicationContext
                 _store.SaveIfChanged(captured, force: true);
                 return captured;
             });
+
+            _pauseAutoSaveUntilUtc = DateTimeOffset.UtcNow.AddSeconds(60);
+            _autoSaveTimer.Stop();
+            _autoSaveTimer.Start();
 
             int browserWindowCount = snapshot.Browsers?.Sum(b => b.Windows.Count) ?? 0;
             ShowBalloon(

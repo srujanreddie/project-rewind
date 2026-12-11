@@ -150,7 +150,9 @@ internal sealed record LaunchTarget(
     string FileName,
     string? Arguments,
     bool UseShellExecute,
-    string? WorkingDirectory);
+    string? WorkingDirectory,
+    string? Aumid = null,
+    bool UseActivationManager = false);
 
 internal sealed record RestoreSummary(
     bool SnapshotFound,

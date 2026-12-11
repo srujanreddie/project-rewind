@@ -26,6 +26,9 @@ let restoreQueue = Promise.resolve();
 /** @type {Map<number, { x: number, y: number, createdAt: number }>} */
 const pendingScrolls = new Map();
 
+/** @type {Set<number>} */
+const protectedWindowIds = new Set();
+
 function isScriptableUrl(url) {
   return (
     typeof url === "string" &&
@@ -439,14 +442,19 @@ function injectedScrollRestore(targetX, targetY) {
     window.addEventListener(evt, onUserInput, { capture: true, passive: true });
   }
 
-  if (typeof ResizeObserver === "function" && document.documentElement) {
+  if (typeof ResizeObserver === "function") {
     observer = new ResizeObserver(() => {
       attempt();
     });
-    observer.observe(document.documentElement);
+    if (document.documentElement) {
+      observer.observe(document.documentElement);
+    }
+    if (document.body) {
+      observer.observe(document.body);
+    }
   }
 
-  for (const delay of [150, 500, 1200]) {
+  for (const delay of [150, 500, 1200, 2000]) {
     timers.push(setTimeout(attempt, delay));
   }
   timers.push(setTimeout(cleanup, 2500));
@@ -500,10 +508,14 @@ async function scheduleOrApplyScroll(tabId, scrollX, scrollY, expectedUrl) {
 
 async function closeStarterWindows(starterWindowIds, excludeWindowId) {
   for (const winId of starterWindowIds) {
-    if (winId === excludeWindowId) {
+    if (winId === excludeWindowId || protectedWindowIds.has(winId)) {
       continue;
     }
     try {
+      const win = await chrome.windows.get(winId, { populate: true });
+      if (!isStarterBlankWindow(win)) {
+        continue;
+      }
       await chrome.windows.remove(winId);
     } catch {
       // Window may already be closed
@@ -543,6 +555,9 @@ async function handleRestoreWindow(msg) {
     const matched = findMatchingExistingWindow(existingWindows, savedTabs);
     if (matched) {
       const { win, existingTabs } = matched;
+      if (win.id != null) {
+        protectedWindowIds.add(win.id);
+      }
       if (win.state && win.state !== "normal") {
         try {
           await chrome.windows.update(win.id, { state: "normal" });
@@ -686,6 +701,10 @@ async function handleRestoreWindow(msg) {
       });
     }
 
+    if (createdWin && createdWin.id != null) {
+      protectedWindowIds.add(createdWin.id);
+    }
+
     const startIdx = firstIndex !== -1 ? firstIndex + 1 : savedTabs.length;
     let blankTabIdToReplace =
       !firstTabHandled && createdWin && Array.isArray(createdWin.tabs) && createdWin.tabs[0]
@@ -790,6 +809,19 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
 
 chrome.tabs.onRemoved.addListener((tabId) => {
   pendingScrolls.delete(tabId);
+});
+
+chrome.windows.onRemoved.addListener((winId) => {
+  protectedWindowIds.delete(winId);
+});
+
+chrome.windows.onCreated.addListener(() => {
+  ensureAlarm();
+  connect();
+});
+
+chrome.tabs.onCreated.addListener(() => {
+  connect();
 });
 
 chrome.alarms.onAlarm.addListener((alarm) => {
