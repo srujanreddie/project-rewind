@@ -401,6 +401,91 @@ internal sealed class TrayAppContext : ApplicationContext
         form.ShowDialog(_mainForm);
     }
 
+    internal IReadOnlyList<PrivacyRule> ListPrivacyRules() => _recallStore.ListPrivacyRules();
+
+    internal PrivacyRule AddOrEnablePrivacyRule(string ruleType, string pattern)
+    {
+        PrivacyRule added = _recallStore.AddOrEnablePrivacyRule(ruleType, pattern);
+        IReadOnlyList<PrivacyRule> updated = _recallStore.ListPrivacyRules();
+        _privacyEngine.LoadRules(updated);
+        _ = _browserBridge.BroadcastPrivacyRulesAsync(updated);
+        _telemetryMonitor.NotifyBrowserActivity();
+        return added;
+    }
+
+    internal bool SetPrivacyRuleEnabled(long id, bool enabled)
+    {
+        bool ok = _recallStore.SetPrivacyRuleEnabled(id, enabled);
+        IReadOnlyList<PrivacyRule> updated = _recallStore.ListPrivacyRules();
+        _privacyEngine.LoadRules(updated);
+        _ = _browserBridge.BroadcastPrivacyRulesAsync(updated);
+        return ok;
+    }
+
+    internal bool DeletePrivacyRule(long id)
+    {
+        bool ok = _recallStore.DeletePrivacyRule(id);
+        IReadOnlyList<PrivacyRule> updated = _recallStore.ListPrivacyRules();
+        _privacyEngine.LoadRules(updated);
+        _ = _browserBridge.BroadcastPrivacyRulesAsync(updated);
+        return ok;
+    }
+
+    internal DailyRecapReport BuildDailyRecap(DateOnly localDate)
+        => DailyRecapService.BuildAndCacheRecap(_recallStore, localDate);
+
+    internal string GenerateExportContent(ExportOptions options)
+        => ExportService.GenerateExportContent(_recallStore, options);
+
+    internal Task<StorageMaintenanceReport> RunStorageMaintenanceAsync()
+        => _storageMaintenance.RunMaintenanceAsync();
+
+    internal string DataDirectory => _store.SnapshotDirectory;
+
+    internal long GetDataDirectorySizeBytes()
+        => StorageMaintenanceService.ComputeDirectorySizeBytes(_store.SnapshotDirectory);
+
+    internal async Task<PinnedMomentRecord?> PinCurrentMomentWithNoteAsync(string note, string? tags)
+    {
+        string safeNote = string.IsNullOrWhiteSpace(note) ? "Pinned Moment" : note.Trim();
+        nint fgHwnd = NativeMethods.GetForegroundWindow();
+        ForegroundWindowSample? sample = fgHwnd != 0 ? WindowCapture.TryInspectForegroundWindow(fgHwnd) : null;
+
+        if (sample is not null &&
+            _privacyEngine.IsWindowBlocked(sample.AppName, sample.ExePath, sample.WindowTitle, out _))
+        {
+            return null;
+        }
+
+        IReadOnlyList<CapturedBrowserSession> sessions = await _browserBridge.CaptureBrowsersAsync(800).ConfigureAwait(true);
+        (IReadOnlyList<RecallTabEntry> allowedTabs, bool activeBlocked, _) =
+            _privacyEngine.FilterBrowserTabs(sessions);
+        if (activeBlocked)
+        {
+            return null;
+        }
+
+        string appName = sample?.AppName ?? (allowedTabs.Count > 0 ? "browser" : "desktop");
+        string winTitle = sample?.WindowTitle ?? (allowedTabs.FirstOrDefault(t => t.IsActive)?.Title ?? "Workspace");
+        long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        long snapId = _recallStore.RecordSnapshotOrIncrementDwell(
+            nowMs,
+            appName,
+            winTitle,
+            sample?.ExePath,
+            sample?.DocPath,
+            idleDurationMs: 0,
+            allowedTabs,
+            elapsedDwellMs: 0,
+            breakDeduplicationChain: true);
+
+        long pinId = _recallStore.AddPinnedMoment(snapId, nowMs, safeNote, string.IsNullOrWhiteSpace(tags) ? null : tags.Trim());
+        _lastSavedAtUtc = DateTimeOffset.UtcNow;
+        _mainForm.NotifyAutoSaveCompleted();
+        _mainForm.SetActionStatus($"Pinned moment: {safeNote}");
+        return new PinnedMomentRecord(pinId, snapId, nowMs, safeNote, tags, nowMs, appName, winTitle);
+    }
+
     private void OnExtensionPinRequested(object? sender, BrowserBridgeServer.V2PinRequestArgs args)
     {
         if (args.Session is null)

@@ -4,7 +4,7 @@
   <p><strong>A local-first, privacy-shielded Windows 10/11 personal workflow recall engine &amp; session manager (.NET 10 + SQLite WAL/FTS5 + MV3).</strong></p>
 
   <p>
-    <img src="https://img.shields.io/badge/Version-v5.0.0-111111?style=flat-square" alt="Version v5.0.0" />
+    <img src="https://img.shields.io/badge/Version-v6.0.0-00E5A0?style=flat-square" alt="Version v6.0.0" />
     <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-000000?style=flat-square&logo=windows" alt="Platform" />
     <img src="https://img.shields.io/badge/.NET-10.0%20WinForms-111111?style=flat-square&logo=dotnet" alt=".NET 10" />
     <img src="https://img.shields.io/badge/Storage-SQLite%20WAL%20%2B%20FTS5%20%2B%20DPAPI-0f766e?style=flat-square" alt="Storage" />
@@ -18,13 +18,17 @@
 
 ## Overview
 
-**Project Rewind v5.0** includes standalone React + Tailwind + Framer Motion UI/UX architectures (`desktop-ui/` and `saas-ui/`) alongside the `.NET 10` WinForms desktop daemon (`ProjectRewind.App.exe`) with Secret-Safe Clipboard Time Capsule, Adaptive Layout Snap, and the Manifest V3 browser extension (`ProjectRewind.Extension`).
+**Project Rewind v6.0** integrates the **High-Contrast Dark & Light Emerald (`#0A0F0D` / `#00E5A0` / `#F8FAFA`)** React + Framer Motion UI directly inside **`ProjectRewind.App.exe`** via **WebView2** (`WebUiBridge.cs`), driving live Timeline scrubbing, `clip:` Clipboard Time Capsule, Adaptive Layout Snap, Search, Context Clusters, Daily Recap, Privacy Rules, and Exports.
 
 Every window focus transition, project context, browser tab, pinned moment, recap metric, and search index stays strictly on your machine in `%LOCALAPPDATA%\ProjectRewind\` (`rewind.db` in SQLite WAL + FTS5, plus DPAPI-encrypted `CurrentUser` session files)—with zero cloud uploads or external telemetry.
 
-## What's Included in v5.0.0
+## What's Included in v6.0.0
 
-### Standalone UI/UX Architectures (`desktop-ui/` & `saas-ui/`) (New in v5.0.0)
+### Live Embedded WebView2 Emerald UI (New in v6.0.0)
+- **WebView2 Desktop Host & JSON-RPC Bridge (`WebUiBridge.cs`)** — Embeds the compiled `saas-ui/dist/` bundle inside `ProjectRewind.App.exe` and serves it over a local virtual host (`app.projectrewind.local`) with real-time state events, DWM dark titlebar integration, and zero cloud traffic.
+- **4 Live Emerald Dual-Surface Views** — **Timeline & Live** (obsidian timeline scrubber, clipboard copy-back, `#F8FAFA` workspace & auto-save switcher), **Search & Clips** (FTS5 + `clip:` filters + dark recall cards), **Clusters & Recap** (light bento analytics + animated progression curve + V-node cluster restore), and **Privacy & Settings**.
+
+### Standalone UI/UX Architectures (`desktop-ui/` & `saas-ui/`)
 - **Editorial Windows Desktop UI Shell (`desktop-ui/`)** — Electron + React + Tailwind v4 + Framer Motion frameless desktop shell (`1280×800`, min `1024×700`), Warm Cream/Apricot Peach/Royal Navy/Coral palette, `SkewHeading`, `FadeInStagger`, `CountUp`, `SmoothAccordion`, `ViewTransition`, `MediaDropzoneSlot`, and accessible modal/drawer overlays.
 - **Emerald Dual-Surface B2B UI System (`saas-ui/`)** — React + Tailwind v4 + Framer Motion architecture featuring `#0A0F0D` obsidian gridlines & `#F8FAFA` light sections with `#00E5A0` accents, `FolderTabPanel`, 4-column `FeatureCapabilityGrid`, `FilterableCatalogGrid`, `AsymmetricEditorialGrid`, `InteractiveProcessFlowchart`, `SplitBentoMetricCard` (`AnimatedCurveSvg`), and `PlanSwitcher`.
 
@@ -123,7 +127,7 @@ ProjectRewind.slnx
 ## Quick Start
 
 ### Option 1 — Portable Release (End Users, No `.NET` Install Needed)
-1. Download **`ProjectRewind-v5.0.0-win-x64.zip`** (or standalone **`ProjectRewind.App.exe`**) from [Releases](../../releases/tag/v5.0.0).
+1. Download **`ProjectRewind-v6.0.0-win-x64.zip`** (or standalone **`ProjectRewind.App.exe`**) from [Releases](../../releases/tag/v6.0.0).
 2. Extract to a permanent folder and run `ProjectRewind.App.exe`.
 3. *(Optional Browser Sync)* Click **Browser Extension...**, open `chrome://extensions` or `edge://extensions`, turn ON **Developer mode**, and load the extracted `ProjectRewind.Extension/` folder.
 
