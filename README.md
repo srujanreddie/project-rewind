@@ -4,7 +4,7 @@
   <p><strong>A local-first, privacy-shielded Windows 10/11 personal workflow recall engine &amp; session manager (.NET 10 + SQLite WAL/FTS5 + MV3).</strong></p>
 
   <p>
-    <img src="https://img.shields.io/badge/Version-v2.0.0-2563eb?style=flat-square" alt="Version v2.0.0" />
+    <img src="https://img.shields.io/badge/Version-v3.0.0-111111?style=flat-square" alt="Version v3.0.0" />
     <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-000000?style=flat-square&logo=windows" alt="Platform" />
     <img src="https://img.shields.io/badge/.NET-10.0%20WinForms-111111?style=flat-square&logo=dotnet" alt=".NET 10" />
     <img src="https://img.shields.io/badge/Storage-SQLite%20WAL%20%2B%20FTS5%20%2B%20DPAPI-0f766e?style=flat-square" alt="Storage" />
@@ -18,16 +18,21 @@
 
 ## Overview
 
-**Project Rewind v2.0** upgrades the lightweight Windows session manager into a complete, **100% local-only workflow recall engine** pairing a dark-mode `.NET 10` WinForms desktop daemon (`ProjectRewind.App.exe`) with an upgraded Manifest V3 browser extension (`ProjectRewind.Extension`).
+**Project Rewind v3.0** brings a clean, decluttered **monochrome UI** to both the `.NET 10` WinForms desktop daemon (`ProjectRewind.App.exe`) and Manifest V3 browser extension (`ProjectRewind.Extension`), on top of the 100% local-only workflow recall engine.
 
 Every window focus transition, project context, browser tab, pinned moment, recap metric, and search index stays strictly on your machine in `%LOCALAPPDATA%\ProjectRewind\` (`rewind.db` in SQLite WAL + FTS5, plus DPAPI-encrypted `CurrentUser` session files)—with zero cloud uploads or external telemetry.
 
-## What's Included in v2.0.0
+## What's Included in v3.0.0
+
+### Minimal Monochrome UI & Stability (New in v3.0.0)
+- **Strict Monochrome Dark Interface** — High-contrast `#0B0B0D` / `#141418` / `#F5F5F7` grayscale theme (`UiTheme`) across the main dashboard, timeline scrubber, pin overlay, daily recap charts, export modal, privacy rules, and storage settings, plus matching monochrome extension popup, blocklist options, badges, and grey tab groups.
+- **Decluttered Toolbar (`Tools ▾`)** — Secondary actions (`Refresh Live Preview`, `Browser Extension...`, `Privacy Rules...`, `Storage & Retention...`, `Open Data Folder`) live cleanly in a `Tools ▾` dropdown menu.
+- **Startup Stability Guards** — Prevents early `ListView.ItemChecked` `NullReferenceException` and small-width splitter resize races during startup.
 
 ### Search, Timeline & Pinned Moments
-- **Interactive Virtualized Timeline Scrubber** — Docked at the bottom of the dark-mode UI (`24h` / `1h` / `15m` zoom via buttons or mouse wheel), loads one 24-hour bucket at a time, displays category-colored activity tracks & idle gaps, supports keyboard stepping (`Left`/`Right`, `Shift+Arrows` 15m, `Home`/`End`), Date Picker navigation, and `25 ms` playhead preview debounce.
+- **Interactive Virtualized Timeline Scrubber** — Docked at the bottom of the dark-mode UI (`24h` / `1h` / `15m` zoom via buttons or mouse wheel), loads one 24-hour bucket at a time, displays monochrome activity tracks & idle gaps, supports keyboard stepping (`Left`/`Right`, `Shift+Arrows` 15m, `Home`/`End`), Date Picker navigation, and `25 ms` playhead preview debounce.
 - **Natural Language & Typo-Tolerant Search** — Pre-parses temporal/intent phrases (`"Tuesday afternoon PDF"`, `"yesterday morning GitHub repo"`, `"last 2 hours VS Code"`, `"is:pinned"`) before querying `recall_fts` with BM25 ranking and a bounded Levenshtein typo fallback (benchmarked `< 150 ms` on 50,000 rows), with one-click **Jump to Timeline** and **Restore Selected**.
-- **Pinned Moments (`Ctrl+Shift+M`)** — System-wide Win32 hotkey (`RegisterHotKey`) captures active window + open browser tabs atomically into an always-on-top dark overlay with instant focus and `#tag` extraction, rendering orange markers on the timeline.
+- **Pinned Moments (`Ctrl+Shift+M`)** — System-wide Win32 hotkey (`RegisterHotKey`) captures active window + open browser tabs atomically into an always-on-top dark overlay with instant focus and `#tag` extraction, rendering diamond markers on the timeline.
 
 ### Browser Sync, Context Engine & Workspace Restore
 - **Automatic Context Clustering (`±90s` + `10m` Merge)** — `ContextClusterEngine` automatically links browser research tabs within `±90s` of active desktop editors/tools (`VS Code`, `Visual Studio`, `SumatraPDF`, `Terminal`, etc.) into named Context Clusters and merges returns to the same project within 10 minutes.
@@ -108,7 +113,7 @@ ProjectRewind.slnx
 ## Quick Start
 
 ### Option 1 — Portable Release (End Users, No `.NET` Install Needed)
-1. Download **`ProjectRewind-v2.0.0-win-x64.zip`** (or standalone **`ProjectRewind.App.exe`**) from [Releases](../../releases/tag/v2.0.0).
+1. Download **`ProjectRewind-v3.0.0-win-x64.zip`** (or standalone **`ProjectRewind.App.exe`**) from [Releases](../../releases/tag/v3.0.0).
 2. Extract to a permanent folder and run `ProjectRewind.App.exe`.
 3. *(Optional Browser Sync)* Click **Browser Extension...**, open `chrome://extensions` or `edge://extensions`, turn ON **Developer mode**, and load the extracted `ProjectRewind.Extension/` folder.
 

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Project Rewind Browser Bridge",
-  "version": "0.2.0",
+  "version": "3.0.0",
   "minimum_chrome_version": "116",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA3qVnkweVU7u67/D2aW1B1GgPgEG41kJ/ChSpId6pDws6elyBXoNK00KzTJTiKvWxehSLr9ZSBWNplqf+5Rsw6gRDTM/p7Lm0x311GEi+ItSqBYXM5BVTr3qais87cJ4K0nFKAhgYUtRKUPxqBcGn0oM81CJb8nwY9KSfPglkp5NOBylzFiCcd1yKVfuT6kxKMX7K4zwm/kXdLpGKpXXFv0zdYibqaIogFmUYvcZIQ2vALTyK6TwT9OHlRjNR828tMwC48Y9sYaSitBvhHuelDyTo803b/NkW88thoqNUMDBCJgmJUhxLL48kvnUFPmwjiNoQwTdz6KoS34SI14ZnDwIDAQAB",
   "permissions": [

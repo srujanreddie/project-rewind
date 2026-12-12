@@ -3,7 +3,7 @@
 ;   dotnet publish src/ProjectRewind.App/ProjectRewind.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=None -p:DebugSymbols=false -o publish/win-x64
 
 #define MyAppName "Project Rewind"
-#define MyAppVersion "2.0.0"
+#define MyAppVersion "3.0.0"
 #define MyAppPublisher "Project Rewind"
 #define MyAppExeName "ProjectRewind.App.exe"
 #define MyHostName "com.projectrewind.host"
