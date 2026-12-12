@@ -4,12 +4,12 @@
   <p><strong>A local-first, privacy-shielded Windows 10/11 personal workflow recall engine &amp; session manager (.NET 10 + SQLite WAL/FTS5 + MV3).</strong></p>
 
   <p>
-    <img src="https://img.shields.io/badge/Version-v3.0.0-111111?style=flat-square" alt="Version v3.0.0" />
+    <img src="https://img.shields.io/badge/Version-v4.0.0-111111?style=flat-square" alt="Version v4.0.0" />
     <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-000000?style=flat-square&logo=windows" alt="Platform" />
     <img src="https://img.shields.io/badge/.NET-10.0%20WinForms-111111?style=flat-square&logo=dotnet" alt=".NET 10" />
     <img src="https://img.shields.io/badge/Storage-SQLite%20WAL%20%2B%20FTS5%20%2B%20DPAPI-0f766e?style=flat-square" alt="Storage" />
     <img src="https://img.shields.io/badge/Browser-Chrome%20%26%20Edge%20MV3-222222?style=flat-square&logo=googlechrome" alt="Browser Extension" />
-    <img src="https://img.shields.io/badge/Tests-63%20Passing-2ea44f?style=flat-square" alt="Tests Passing" />
+    <img src="https://img.shields.io/badge/Tests-79%20Passing-2ea44f?style=flat-square" alt="Tests Passing" />
     <img src="https://img.shields.io/badge/License-MIT-444444?style=flat-square" alt="License MIT" />
   </p>
 </div>
@@ -18,13 +18,17 @@
 
 ## Overview
 
-**Project Rewind v3.0** brings a clean, decluttered **monochrome UI** to both the `.NET 10` WinForms desktop daemon (`ProjectRewind.App.exe`) and Manifest V3 browser extension (`ProjectRewind.Extension`), on top of the 100% local-only workflow recall engine.
+**Project Rewind v4.0** adds a **Secret-Safe Clipboard & Error Snippet Time Capsule** and **Adaptive Layout Snap on Restore** to the minimal monochrome `.NET 10` WinForms desktop daemon (`ProjectRewind.App.exe`) and Manifest V3 browser extension (`ProjectRewind.Extension`).
 
 Every window focus transition, project context, browser tab, pinned moment, recap metric, and search index stays strictly on your machine in `%LOCALAPPDATA%\ProjectRewind\` (`rewind.db` in SQLite WAL + FTS5, plus DPAPI-encrypted `CurrentUser` session files)—with zero cloud uploads or external telemetry.
 
-## What's Included in v3.0.0
+## What's Included in v4.0.0
 
-### Minimal Monochrome UI & Stability (New in v3.0.0)
+### Secret-Safe Clipboard Time Capsule & Adaptive Layout Snap (New in v4.0.0)
+- **Secret-Safe Clipboard & Error Snippet Time Capsule (`clip:`)** — Listens to Win32 `AddClipboardFormatListener` (`WM_CLIPBOARDUPDATE`), skips password managers (`Bitwarden.exe`, `1Password.exe`, `KeePass.exe`, `KeePassXC.exe`), Windows clipboard-exclusion markers, and Incognito/blocked windows, drops standalone tokens/keys/Luhn payment cards/banking URLs while redacting inline secrets via `PrivacyEngine`, classifies (`Error`, `Command`, `Url`, `Snippet`), indexes into SQLite `v4` (`clipboard_snippets` + `recall_fts`), supports `clip:` searches & `Clips` filtering, marks snippets on the timeline, and supports double-click copy-back.
+- **Adaptive Layout Snap on Restore (`Restore Layout`)** — Enhances `SessionRestorer` (`Saved Pixels`, `60/40 Editor + Browser`, `50/50 Split`, `3-Pane Focus Grid`, `Proportional Screen Fit`) so restoring sessions or Context Clusters onto different laptop resolutions or monitor DPIs lays out editors, browsers, terminals, and folders cleanly without overlap.
+
+### Minimal Monochrome UI & Stability
 - **Strict Monochrome Dark Interface** — High-contrast `#0B0B0D` / `#141418` / `#F5F5F7` grayscale theme (`UiTheme`) across the main dashboard, timeline scrubber, pin overlay, daily recap charts, export modal, privacy rules, and storage settings, plus matching monochrome extension popup, blocklist options, badges, and grey tab groups.
 - **Decluttered Toolbar (`Tools ▾`)** — Secondary actions (`Refresh Live Preview`, `Browser Extension...`, `Privacy Rules...`, `Storage & Retention...`, `Open Data Folder`) live cleanly in a `Tools ▾` dropdown menu.
 - **Startup Stability Guards** — Prevents early `ListView.ItemChecked` `NullReferenceException` and small-width splitter resize races during startup.
@@ -107,13 +111,13 @@ ProjectRewind.slnx
 │   └── icons/                           # 16px, 48px, and 128px monochrome icons
 ├── installer/
 │   └── ProjectRewind.iss                # Inno Setup 6 x64 installer template + Native Messaging registry setup
-└── tests/ProjectRewind.Tests/           # xUnit suite (63 tests across Phases 0–4 + 50k search benchmark)
+└── tests/ProjectRewind.Tests/           # xUnit suite (79 tests across Phases 0–5 + 50k search benchmark)
 ```
 
 ## Quick Start
 
 ### Option 1 — Portable Release (End Users, No `.NET` Install Needed)
-1. Download **`ProjectRewind-v3.0.0-win-x64.zip`** (or standalone **`ProjectRewind.App.exe`**) from [Releases](../../releases/tag/v3.0.0).
+1. Download **`ProjectRewind-v4.0.0-win-x64.zip`** (or standalone **`ProjectRewind.App.exe`**) from [Releases](../../releases/tag/v4.0.0).
 2. Extract to a permanent folder and run `ProjectRewind.App.exe`.
 3. *(Optional Browser Sync)* Click **Browser Extension...**, open `chrome://extensions` or `edge://extensions`, turn ON **Developer mode**, and load the extracted `ProjectRewind.Extension/` folder.
 
@@ -122,7 +126,7 @@ ProjectRewind.slnx
 **Prerequisites:** Windows 10/11 (x64), [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), and *(optional for installer)* [Inno Setup 6](https://jrsoftware.org/isinfo.php).
 
 ```powershell
-# Clone and run full test suite (63 tests including 50k-row latency check)
+# Clone and run full test suite (79 tests including 50k-row latency check)
 git clone https://github.com/srujanreddie/project-rewind.git
 cd project-rewind
 dotnet test tests/ProjectRewind.Tests/ProjectRewind.Tests.csproj -c Release

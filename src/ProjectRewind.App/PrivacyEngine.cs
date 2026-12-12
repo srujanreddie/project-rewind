@@ -407,6 +407,220 @@ internal sealed class PrivacyEngine
         return new RecordingStatusInfo(RecordingState.Active, null);
     }
 
+    private static readonly Regex PrivateKeyPemRegex = new(
+        @"-----BEGIN\s+(?:[A-Z0-9]+\s+)?PRIVATE\s+KEY-----",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled,
+        RegexTimeout);
+
+    private static readonly Regex PrefixedTokenRegex = new(
+        @"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{20,}|[pr]k_(?:live|test)_[A-Za-z0-9]{16,}|AIza[0-9A-Za-z_-]{20,}|A(?:KIA|SIA)[0-9A-Z]{16}|xox[baprs]-[0-9A-Za-z-]{10,}|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})\b",
+        RegexOptions.CultureInvariant | RegexOptions.Compiled,
+        RegexTimeout);
+
+    private static readonly Regex AuthHeaderSecretRegex = new(
+        @"\b(?:Bearer\s+[A-Za-z0-9\-._~+/]{10,}=*|(?:Basic|Token)\s+(?=[A-Za-z0-9\-._~+/]*[0-9=_+/.-])[A-Za-z0-9\-._~+/]{12,}=*)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled,
+        RegexTimeout);
+
+    private static readonly Regex AuthHeaderPrefixRegex = new(
+        @"^(Bearer|Basic|Token)\s+",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled,
+        RegexTimeout);
+
+    private static readonly Regex AssignedSecretRegex = new(
+        @"(?i)\b(password|passwd|pwd|secret|client_secret|api[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|private[_-]?key)\b(\s*[:=]\s*)([""']?)([^\s;""']{4,})\3",
+        RegexOptions.CultureInvariant | RegexOptions.Compiled,
+        RegexTimeout);
+
+    private static readonly Regex UrlCredentialRegex = new(
+        @"(https?://)([^\s:/@""']+):([^\s@""']+)@",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled,
+        RegexTimeout);
+
+    private static readonly Regex CardCandidateRegex = new(
+        @"(?<!\d)(?:\d[ -]?){13,19}(?!\d)",
+        RegexOptions.CultureInvariant | RegexOptions.Compiled,
+        RegexTimeout);
+
+    private static readonly Regex HttpUrlRegex = new(
+        @"https?://[^\s""'<>]+",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled,
+        RegexTimeout);
+
+    private static readonly Regex ErrorPatternRegex = new(
+        @"\b(exception|traceback|stack trace|sqlite error|error\s+\d+|fatal:|panic:|unhandled|nullreferenceexception|sqlstate|errno|failed with exit code|segfault)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled,
+        RegexTimeout);
+
+    private static readonly Regex CommandPatternRegex = new(
+        @"^(?:PS\s+[^>]+>\s*|\$\s+|>\s+|(?:git|dotnet|npm|npx|pnpm|yarn|docker|kubectl|curl|wget|python|pip|pwsh|powershell|cmd|cd|mkdir|rm|ls|dir|rg|Select-String|gh)\b)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled,
+        RegexTimeout);
+
+    internal ClipboardFilterResult FilterClipboardText(string? rawText)
+    {
+        if (string.IsNullOrWhiteSpace(rawText))
+        {
+            return new ClipboardFilterResult(false, string.Empty, "Snippet", 0, "Empty");
+        }
+
+        string text = rawText.Replace("\r\n", "\n").Trim();
+        if (text.Length < 3)
+        {
+            return new ClipboardFilterResult(false, string.Empty, "Snippet", 0, "Too Short");
+        }
+
+        if (text.Length > 4000)
+        {
+            text = text[..4000];
+        }
+
+        try
+        {
+            if (PrivateKeyPemRegex.IsMatch(text))
+            {
+                return new ClipboardFilterResult(false, string.Empty, "Snippet", 1, "Private Key");
+            }
+
+            // Drop blocked URLs matching PrivacyRules (banking, /login, etc.)
+            MatchCollection urls = HttpUrlRegex.Matches(text);
+            foreach (Match urlMatch in urls)
+            {
+                (string normUrl, string domain) = UrlNormalizer.Normalize(urlMatch.Value);
+                if (IsTabBlocked(urlMatch.Value, domain, string.Empty, out _) ||
+                    IsTabBlocked(normUrl, domain, string.Empty, out _))
+                {
+                    return new ClipboardFilterResult(false, string.Empty, "Url", 0, "Blocked Domain");
+                }
+            }
+
+            int redactedCount = 0;
+
+            string scrubbed = CardCandidateRegex.Replace(text, m =>
+            {
+                string digits = new(m.Value.Where(char.IsDigit).ToArray());
+                if (IsValidLuhnCard(digits))
+                {
+                    redactedCount++;
+                    return "[REDACTED_CARD]";
+                }
+
+                return m.Value;
+            });
+
+            scrubbed = UrlCredentialRegex.Replace(scrubbed, m =>
+            {
+                redactedCount++;
+                return $"{m.Groups[1].Value}{m.Groups[2].Value}:[REDACTED]@";
+            });
+
+            scrubbed = AuthHeaderSecretRegex.Replace(scrubbed, m =>
+            {
+                redactedCount++;
+                Match prefix = AuthHeaderPrefixRegex.Match(m.Value);
+                return prefix.Success ? $"{prefix.Groups[1].Value} [REDACTED]" : "[REDACTED]";
+            });
+
+            scrubbed = PrefixedTokenRegex.Replace(scrubbed, _ =>
+            {
+                redactedCount++;
+                return "[REDACTED_TOKEN]";
+            });
+
+            scrubbed = AssignedSecretRegex.Replace(scrubbed, m =>
+            {
+                redactedCount++;
+                return $"{m.Groups[1].Value}{m.Groups[2].Value}[REDACTED]";
+            });
+
+            // Normalize standalone URLs cleanly so tracking params aren't saved
+            if (Uri.TryCreate(scrubbed, UriKind.Absolute, out Uri? singleUri) &&
+                (singleUri.Scheme == Uri.UriSchemeHttp || singleUri.Scheme == Uri.UriSchemeHttps))
+            {
+                (string normalizedSingle, _) = UrlNormalizer.Normalize(scrubbed);
+                scrubbed = normalizedSingle;
+            }
+
+            string remainderWithoutMarkers = Regex.Replace(
+                scrubbed,
+                @"\[REDACTED(?:_TOKEN|_CARD)?\]",
+                string.Empty,
+                RegexOptions.CultureInvariant,
+                RegexTimeout).Trim();
+
+            if (remainderWithoutMarkers.Length < 4)
+            {
+                return new ClipboardFilterResult(false, string.Empty, "Snippet", Math.Max(1, redactedCount), "Standalone Secret");
+            }
+
+            string kind = ClassifyClipboardKind(scrubbed);
+            return new ClipboardFilterResult(true, scrubbed, kind, redactedCount);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return new ClipboardFilterResult(false, string.Empty, "Snippet", 0, "Regex Timeout");
+        }
+    }
+
+    internal static string ClassifyClipboardKind(string content)
+    {
+        if (Uri.TryCreate(content.Trim(), UriKind.Absolute, out Uri? uri) &&
+            (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
+        {
+            return "Url";
+        }
+
+        if (ErrorPatternRegex.IsMatch(content))
+        {
+            return "Error";
+        }
+
+        if (CommandPatternRegex.IsMatch(content.TrimStart()))
+        {
+            return "Command";
+        }
+
+        return "Snippet";
+    }
+
+    internal static bool IsValidLuhnCard(string digits)
+    {
+        if (string.IsNullOrEmpty(digits) || digits.Length < 13 || digits.Length > 19)
+        {
+            return false;
+        }
+
+        if (digits.Distinct().Count() <= 1)
+        {
+            return false;
+        }
+
+        int sum = 0;
+        bool alternate = false;
+        for (int i = digits.Length - 1; i >= 0; i--)
+        {
+            int d = digits[i] - '0';
+            if (d < 0 || d > 9)
+            {
+                return false;
+            }
+
+            if (alternate)
+            {
+                d *= 2;
+                if (d > 9)
+                {
+                    d -= 9;
+                }
+            }
+
+            sum += d;
+            alternate = !alternate;
+        }
+
+        return sum % 10 == 0;
+    }
+
     private static bool SafeIsMatch(Regex regex, string input)
     {
         try

@@ -407,6 +407,12 @@ internal sealed class TimelineScrubberControl : Control
                 Color segColor = GetCategoryColor(item.ActiveAppName);
                 using var segBrush = new SolidBrush(Color.FromArgb(215, segColor));
                 g.FillRectangle(segBrush, x1, track.Top + 6, segW, Math.Max(6, track.Height - 12));
+
+                if (item.ClipboardCount > 0)
+                {
+                    using var clipBrush = new SolidBrush(UiTheme.TextPrimary);
+                    g.FillRectangle(clipBrush, x1, track.Bottom - 5, Math.Max(4f, Math.Min(segW, 8f)), 3);
+                }
             }
 
             // Crisp monochrome pinned moment diamond markers

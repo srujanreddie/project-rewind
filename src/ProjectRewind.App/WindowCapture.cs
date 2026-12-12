@@ -647,6 +647,47 @@ internal static class WindowCapture
             aumid);
     }
 
+    internal static (string AppName, string? ExePath, string WindowTitle, bool IsOwnProcess)? TryInspectClipboardOwnerWindow(nint hwnd)
+    {
+        if (hwnd == 0)
+        {
+            return null;
+        }
+
+        NativeMethods.GetWindowThreadProcessId(hwnd, out uint pid);
+        if (pid == 0)
+        {
+            return null;
+        }
+
+        if (pid == (uint)Environment.ProcessId)
+        {
+            return ("ProjectRewind", null, "ProjectRewind", true);
+        }
+
+        nint hLimited = NativeMethods.OpenProcess(NativeMethods.ProcessQueryLimitedInformation, false, pid);
+        if (hLimited == 0)
+        {
+            return null;
+        }
+
+        try
+        {
+            string? exePath = TryQueryProcessImagePath(hLimited);
+            if (string.IsNullOrWhiteSpace(exePath))
+            {
+                return null;
+            }
+
+            string title = TryGetWindowTitle(hwnd) ?? string.Empty;
+            return (Path.GetFileName(exePath), exePath, title, false);
+        }
+        finally
+        {
+            NativeMethods.CloseHandle(hLimited);
+        }
+    }
+
     internal static bool HasChildProcessId(nint parentHwnd, uint targetPid)
     {
         if (parentHwnd == 0 || targetPid == 0)

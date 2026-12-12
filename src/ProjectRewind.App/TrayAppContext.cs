@@ -36,6 +36,8 @@ internal sealed class TrayAppContext : ApplicationContext
     private DateTimeOffset? _nextAutoSaveAtUtc;
     private int _isAutoSaving;
     private int _isRestoring;
+    private string? _suppressedClipboardHash;
+    private DateTimeOffset _suppressedClipboardUntilUtc = DateTimeOffset.MinValue;
     private DateTimeOffset _pauseAutoSaveUntilUtc = DateTimeOffset.MinValue;
     private CapturedBrowserSession? _cachedFirefoxSession;
     private bool _balloonTriggersRestore;
@@ -231,8 +233,25 @@ internal sealed class TrayAppContext : ApplicationContext
     internal IReadOnlyList<PinnedMomentRecord> ListPinnedMoments(int limit = 200)
         => _recallStore.ListPinnedMoments(limit);
 
-    internal Task<IReadOnlyList<RecallSearchHit>> SearchRecallAsync(string? query, bool pinnedOnly = false, int limit = 60)
-        => SearchQueryEngine.SearchAsync(_recallStore, query, pinnedOnly, limit);
+    internal Task<IReadOnlyList<RecallSearchHit>> SearchRecallAsync(
+        string? query,
+        bool pinnedOnly = false,
+        int limit = 60,
+        bool clipboardOnly = false)
+        => SearchQueryEngine.SearchAsync(_recallStore, query, pinnedOnly, limit, clipboardOnly: clipboardOnly);
+
+    internal void SuppressNextClipboardText(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return;
+        }
+
+        string normalized = text.Replace("\r\n", "\n").Trim();
+        _suppressedClipboardHash = Convert.ToHexString(
+            System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(normalized)));
+        _suppressedClipboardUntilUtc = DateTimeOffset.UtcNow.AddSeconds(3);
+    }
 
     internal async Task<RestoreSummary> RestoreRecallSnapshotAsync(RecallSnapshotRecord snapshot)
     {
@@ -251,7 +270,7 @@ internal sealed class TrayAppContext : ApplicationContext
             .ToLocalTime()
             .ToString("MMM dd HH:mm");
 
-        var plan = new WorkspaceRestorePlan(snapshot.ActiveWindowTitle, tsLabel, apps, snapshot.BrowserTabs);
+        var plan = new WorkspaceRestorePlan(snapshot.ActiveWindowTitle, tsLabel, apps, snapshot.BrowserTabs, _settings.LayoutPreset);
         return await RestoreContextClusterAsync(plan).ConfigureAwait(true);
     }
 
@@ -527,7 +546,7 @@ internal sealed class TrayAppContext : ApplicationContext
         try
         {
             RestoreSummary summary = await Task.Run(() =>
-                SessionRestorer.RestoreAsync(snapshot, _explorerCapture, _browserBridge)).ConfigureAwait(true);
+                SessionRestorer.RestoreAsync(snapshot, _explorerCapture, _browserBridge, _settings.LayoutPreset)).ConfigureAwait(true);
 
             if (clearPendingRestore)
             {
@@ -802,6 +821,114 @@ internal sealed class TrayAppContext : ApplicationContext
 
     private void OnGlobalPinHotkeyPressed()
         => MarshalToUi(() => _ = TriggerQuickPinOverlayAsync());
+
+    private void OnClipboardUpdated()
+    {
+        if (_disposed || _isExiting)
+        {
+            return;
+        }
+
+        if (_privacyEngine.GetStatus().State != RecordingState.Active)
+        {
+            return;
+        }
+
+        try
+        {
+            if (Clipboard.ContainsData("ExcludeClipboardContentFromMonitorProcessing") ||
+                (Clipboard.TryGetData<byte[]>("CanIncludeInClipboardHistory", out byte[]? flag) &&
+                 flag is { Length: > 0 } && flag[0] == 0))
+            {
+                return;
+            }
+
+            if (!Clipboard.ContainsText())
+            {
+                return;
+            }
+
+            string rawText = Clipboard.GetText();
+            if (string.IsNullOrWhiteSpace(rawText))
+            {
+                return;
+            }
+
+            // Skip self-initiated copies (e.g. copying a snippet back from Session Preview).
+            string normalized = rawText.Replace("\r\n", "\n").Trim();
+            string rawHash = Convert.ToHexString(
+                System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(normalized)));
+            if (_suppressedClipboardHash is not null &&
+                DateTimeOffset.UtcNow <= _suppressedClipboardUntilUtc &&
+                string.Equals(_suppressedClipboardHash, rawHash, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            nint ownerHwnd = NativeMethods.GetClipboardOwner();
+            (string AppName, string? ExePath, string WindowTitle, bool IsOwnProcess)? ownerInfo =
+                WindowCapture.TryInspectClipboardOwnerWindow(ownerHwnd);
+            if (ownerInfo is { IsOwnProcess: true })
+            {
+                return;
+            }
+
+            if (ownerInfo is { } owner &&
+                _privacyEngine.IsWindowBlocked(owner.AppName, owner.ExePath, owner.WindowTitle, out _))
+            {
+                return;
+            }
+
+            ForegroundWindowSample? fgSample = WindowCapture.TryInspectForegroundWindow(NativeMethods.GetForegroundWindow());
+            if (fgSample is not null &&
+                _privacyEngine.IsWindowBlocked(fgSample.AppName, fgSample.ExePath, fgSample.WindowTitle, out _))
+            {
+                return;
+            }
+
+            ClipboardFilterResult filtered = _privacyEngine.FilterClipboardText(rawText);
+            if (!filtered.ShouldStore)
+            {
+                return;
+            }
+
+            string appName = fgSample?.AppName ?? ownerInfo?.AppName ?? "Unknown";
+            string? exePath = fgSample?.ExePath ?? ownerInfo?.ExePath;
+            string windowTitle = fgSample?.WindowTitle ?? ownerInfo?.WindowTitle ?? appName;
+            string? docPath = fgSample?.DocPath;
+            long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            (IReadOnlyList<RecallTabEntry> allowedTabs, bool activeTabBlocked, _) =
+                _privacyEngine.FilterBrowserTabs(_browserBridge.GetCachedBrowserSessions());
+
+            if (activeTabBlocked)
+            {
+                return;
+            }
+
+            _ = Task.Run(() =>
+            {
+                long clipId = _recallStore.RecordClipboardSnippet(
+                    nowMs,
+                    filtered.Kind,
+                    appName,
+                    windowTitle,
+                    exePath,
+                    docPath,
+                    filtered.Content,
+                    filtered.RedactedCount,
+                    allowedTabs);
+                if (clipId > 0)
+                {
+                    _lastSavedAtUtc = DateTimeOffset.UtcNow;
+                    MarshalToUi(() => _mainForm.NotifyAutoSaveCompleted());
+                }
+            });
+        }
+        catch
+        {
+            // Clipboard may be temporarily locked by another process; ignore safely.
+        }
+    }
 
     private async void OnSaveSnapshotNowClicked(object? sender, EventArgs e)
     {
@@ -1136,6 +1263,7 @@ internal sealed class TrayAppContext : ApplicationContext
         private const int PinHotkeyId = 0x1002;
         private readonly TrayAppContext _owner;
         private bool _wtsRegistered;
+        private bool _clipboardListenerRegistered;
         private bool _pauseHotkeyRegistered;
         private bool _pinHotkeyRegistered;
 
@@ -1165,6 +1293,11 @@ internal sealed class TrayAppContext : ApplicationContext
             if (!_wtsRegistered)
             {
                 _wtsRegistered = NativeMethods.WTSRegisterSessionNotification(Handle, NativeMethods.WtsNotifyForThisSession);
+            }
+
+            if (!_clipboardListenerRegistered)
+            {
+                _clipboardListenerRegistered = NativeMethods.AddClipboardFormatListener(Handle);
             }
 
             UpdateHotkeys(pauseHotkey, pinHotkey);
@@ -1221,6 +1354,12 @@ internal sealed class TrayAppContext : ApplicationContext
                     NativeMethods.WTSUnRegisterSessionNotification(Handle);
                     _wtsRegistered = false;
                 }
+
+                if (_clipboardListenerRegistered)
+                {
+                    NativeMethods.RemoveClipboardFormatListener(Handle);
+                    _clipboardListenerRegistered = false;
+                }
             }
 
             base.DestroyHandle();
@@ -1254,6 +1393,13 @@ internal sealed class TrayAppContext : ApplicationContext
                     _owner.OnSessionLockChanged(false);
                 }
 
+                m.Result = 0;
+                return;
+            }
+
+            if (m.Msg == NativeMethods.WmClipboardUpdate)
+            {
+                _owner.OnClipboardUpdated();
                 m.Result = 0;
                 return;
             }

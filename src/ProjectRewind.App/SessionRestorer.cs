@@ -338,21 +338,38 @@ internal static class SessionRestorer
         return new SessionSnapshot(source.CapturedAtUtc, windows, explorers, browsers);
     }
 
-    internal static async Task<RestoreSummary> RestoreAsync(
+    internal static Task<RestoreSummary> RestoreAsync(
         SessionSnapshot snapshot,
         ExplorerCapture explorerCapture,
         BrowserBridgeServer? browserBridge = null,
         CancellationToken cancellationToken = default)
+        => RestoreAsync(
+            snapshot,
+            explorerCapture,
+            browserBridge,
+            RestoreLayoutPreset.SavedPositions,
+            cancellationToken);
+
+    internal static async Task<RestoreSummary> RestoreAsync(
+        SessionSnapshot snapshot,
+        ExplorerCapture explorerCapture,
+        BrowserBridgeServer? browserBridge,
+        RestoreLayoutPreset layoutPreset,
+        CancellationToken cancellationToken = default)
     {
+        SessionSnapshot effectiveSnapshot = layoutPreset == RestoreLayoutPreset.SavedPositions
+            ? snapshot
+            : ApplyAdaptiveLayoutToSnapshot(snapshot, layoutPreset, WindowCapture.GetMonitorWorkAreas());
+
         Func<string, bool>? isBridgeBrowserOwned = browserBridge is null
             ? null
             : browserBridge.IsBrowserConnected;
 
         Task<RestoreSummary> desktopTask = Task.Run(
-            () => Restore(snapshot, explorerCapture, isBridgeBrowserOwned, cancellationToken),
+            () => Restore(effectiveSnapshot, explorerCapture, isBridgeBrowserOwned, cancellationToken),
             cancellationToken);
 
-        IReadOnlyList<CapturedBrowserSession> allBrowsers = snapshot.Browsers ?? Array.Empty<CapturedBrowserSession>();
+        IReadOnlyList<CapturedBrowserSession> allBrowsers = effectiveSnapshot.Browsers ?? Array.Empty<CapturedBrowserSession>();
         CapturedBrowserSession[] bridgeBrowsers = allBrowsers
             .Where(BrowserBridge.IsBrowserRestoreCandidate)
             .ToArray();
@@ -370,7 +387,7 @@ internal static class SessionRestorer
             : Task.FromResult(0);
 
         Task<int> firefoxTask = firefoxBrowsers.Length > 0
-            ? Task.Run(() => RestoreFirefoxSessions(snapshot, firefoxBrowsers, cancellationToken), cancellationToken)
+            ? Task.Run(() => RestoreFirefoxSessions(effectiveSnapshot, firefoxBrowsers, cancellationToken), cancellationToken)
             : Task.FromResult(0);
 
         await Task.WhenAll(desktopTask, bridgeTask, firefoxTask).ConfigureAwait(false);
@@ -980,6 +997,402 @@ internal static class SessionRestorer
             detail.UniqueTabs);
     }
 
+    internal enum AdaptivePaneRole
+    {
+        Editor,
+        Browser,
+        TerminalOrFiles,
+        Secondary
+    }
+
+    internal static AdaptivePaneRole ClassifyPaneRole(string? appOrExeName)
+    {
+        if (string.IsNullOrWhiteSpace(appOrExeName))
+        {
+            return AdaptivePaneRole.Secondary;
+        }
+
+        string exe = Path.GetFileName(appOrExeName.Trim());
+        if (WindowCapture.IsChromiumBrowserExecutable(exe) ||
+            string.Equals(exe, "firefox.exe", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(exe, "brave.exe", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(exe, "vivaldi.exe", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(exe, "opera.exe", StringComparison.OrdinalIgnoreCase))
+        {
+            return AdaptivePaneRole.Browser;
+        }
+
+        if (string.Equals(exe, "explorer.exe", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(exe, "WindowsTerminal.exe", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(exe, "wt.exe", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(exe, "powershell.exe", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(exe, "pwsh.exe", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(exe, "cmd.exe", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(exe, "wezterm-gui.exe", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(exe, "alacritty.exe", StringComparison.OrdinalIgnoreCase))
+        {
+            return AdaptivePaneRole.TerminalOrFiles;
+        }
+
+        if (string.Equals(exe, "Code.exe", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(exe, "devenv.exe", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(exe, "rider64.exe", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(exe, "idea64.exe", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(exe, "pycharm64.exe", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(exe, "webstorm64.exe", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(exe, "cursor.exe", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(exe, "windsurf.exe", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(exe, "notepad++.exe", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(exe, "notepad.exe", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(exe, "obsidian.exe", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(exe, "sublime_text.exe", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(exe, "WINWORD.EXE", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(exe, "EXCEL.EXE", StringComparison.OrdinalIgnoreCase))
+        {
+            return AdaptivePaneRole.Editor;
+        }
+
+        return AdaptivePaneRole.Secondary;
+    }
+
+    internal static BoundsRect ComputeAdaptiveSnapBounds(
+        RestoreLayoutPreset preset,
+        MonitorWorkArea targetMonitor,
+        int paneColumn,
+        int paneSlotIndex,
+        int paneSlotCount,
+        bool hasBottomRightPane = false,
+        BoundsRect? savedBounds = null,
+        BoundsRect? sourceWorkArea = null)
+    {
+        BoundsRect work = targetMonitor.WorkArea;
+        if (!work.IsValidSize)
+        {
+            return savedBounds ?? new BoundsRect(100, 80, 1024, 720);
+        }
+
+        if (preset == RestoreLayoutPreset.SavedPositions)
+        {
+            if (savedBounds is { IsValidSize: true })
+            {
+                (BoundsRect clamped, _) = ComputeMonitorClamp(savedBounds, new[] { targetMonitor });
+                return clamped;
+            }
+
+            return work;
+        }
+
+        if (preset == RestoreLayoutPreset.ProportionalDpiScale)
+        {
+            if (savedBounds is not { IsValidSize: true })
+            {
+                return work;
+            }
+
+            BoundsRect src = sourceWorkArea is { IsValidSize: true } validSrc
+                ? validSrc
+                : InferReferenceWorkArea(new[] { savedBounds }, work);
+
+            double scaleX = (double)work.Width / src.Width;
+            double scaleY = (double)work.Height / src.Height;
+
+            int scaledW = Math.Clamp((int)Math.Round(savedBounds.Width * scaleX), Math.Min(360, work.Width), work.Width);
+            int scaledH = Math.Clamp((int)Math.Round(savedBounds.Height * scaleY), Math.Min(260, work.Height), work.Height);
+            int rawLeft = work.Left + (int)Math.Round((savedBounds.Left - src.Left) * scaleX);
+            int rawTop = work.Top + (int)Math.Round((savedBounds.Top - src.Top) * scaleY);
+            int left = Math.Clamp(rawLeft, work.Left, Math.Max(work.Left, work.Right - scaledW));
+            int top = Math.Clamp(rawTop, work.Top, Math.Max(work.Top, work.Bottom - scaledH));
+            return new BoundsRect(left, top, scaledW, scaledH);
+        }
+
+        double leftRatio = preset == RestoreLayoutPreset.Split50_50 ? 0.50 : 0.60;
+        int leftWidth = Math.Clamp((int)Math.Round(work.Width * leftRatio), 1, Math.Max(1, work.Width - 1));
+        int rightWidth = Math.Max(1, work.Width - leftWidth);
+        int rightLeft = work.Left + leftWidth;
+
+        BoundsRect paneRect;
+        if (paneColumn <= 0)
+        {
+            paneRect = new BoundsRect(work.Left, work.Top, leftWidth, work.Height);
+        }
+        else if (preset == RestoreLayoutPreset.FocusGrid3Pane && hasBottomRightPane)
+        {
+            int topHeight = Math.Clamp((int)Math.Round(work.Height * 0.55), 1, Math.Max(1, work.Height - 1));
+            paneRect = paneColumn == 1
+                ? new BoundsRect(rightLeft, work.Top, rightWidth, topHeight)
+                : new BoundsRect(rightLeft, work.Top + topHeight, rightWidth, Math.Max(1, work.Height - topHeight));
+        }
+        else
+        {
+            paneRect = new BoundsRect(rightLeft, work.Top, rightWidth, work.Height);
+        }
+
+        int safeCount = Math.Max(1, paneSlotCount);
+        int safeIdx = Math.Clamp(paneSlotIndex, 0, safeCount - 1);
+        if (safeCount == 1)
+        {
+            return paneRect;
+        }
+
+        int sliceHeight = Math.Max(1, paneRect.Height / safeCount);
+        int topPos = paneRect.Top + safeIdx * sliceHeight;
+        int actualHeight = safeIdx == safeCount - 1
+            ? Math.Max(1, paneRect.Bottom - topPos)
+            : sliceHeight;
+
+        return new BoundsRect(paneRect.Left, topPos, paneRect.Width, actualHeight);
+    }
+
+    internal static BoundsRect InferReferenceWorkArea(
+        IReadOnlyList<BoundsRect> savedRects,
+        BoundsRect fallbackWorkArea)
+    {
+        if (savedRects.Count == 0)
+        {
+            return fallbackWorkArea;
+        }
+
+        int minLeft = savedRects.Min(r => r.Left);
+        int minTop = savedRects.Min(r => r.Top);
+        int maxRight = savedRects.Max(r => r.Right);
+        int maxBottom = savedRects.Max(r => r.Bottom);
+        int spanW = Math.Max(1, maxRight - minLeft);
+        int spanH = Math.Max(1, maxBottom - minTop);
+
+        // If saved bounds fit cleanly within a single standard desktop box, infer origin-aligned monitor dimensions.
+        int originLeft = minLeft >= 0 ? 0 : minLeft;
+        int originTop = minTop >= 0 ? 0 : minTop;
+        int refW = Math.Max(spanW, maxRight - originLeft);
+        int refH = Math.Max(spanH, maxBottom - originTop);
+
+        if (refW <= fallbackWorkArea.Width && refH <= fallbackWorkArea.Height)
+        {
+            return fallbackWorkArea;
+        }
+
+        return new BoundsRect(originLeft, originTop, refW, refH);
+    }
+
+    internal static SessionSnapshot ApplyAdaptiveLayoutToSnapshot(
+        SessionSnapshot snapshot,
+        RestoreLayoutPreset preset,
+        IReadOnlyList<MonitorWorkArea> monitors,
+        MonitorWorkArea? sourceMonitor = null)
+    {
+        if (preset == RestoreLayoutPreset.SavedPositions)
+        {
+            return snapshot;
+        }
+
+        MonitorWorkArea targetMonitor = SelectTargetMonitorForSnapshot(snapshot, monitors);
+
+        var items = new List<(string Kind, int Index, int BrowserIndex, AdaptivePaneRole Role, BoundsRect SavedBounds)>();
+        for (int i = 0; i < snapshot.Windows.Count; i++)
+        {
+            CapturedWindow w = snapshot.Windows[i];
+            if (WindowCapture.IsExcludedProcessName(w.ExecutablePath))
+            {
+                continue;
+            }
+
+            items.Add(("win", i, -1, ClassifyPaneRole(w.ExecutablePath), w.NormalBounds));
+        }
+
+        for (int i = 0; i < snapshot.ExplorerWindows.Count; i++)
+        {
+            items.Add(("exp", i, -1, AdaptivePaneRole.TerminalOrFiles, snapshot.ExplorerWindows[i].NormalBounds));
+        }
+
+        if (snapshot.Browsers is { Count: > 0 })
+        {
+            for (int b = 0; b < snapshot.Browsers.Count; b++)
+            {
+                CapturedBrowserSession session = snapshot.Browsers[b];
+                for (int w = 0; w < session.Windows.Count; w++)
+                {
+                    CapturedBrowserWindow bw = session.Windows[w];
+                    items.Add(("browser", w, b, AdaptivePaneRole.Browser, new BoundsRect(bw.Left, bw.Top, bw.Width, bw.Height)));
+                }
+            }
+        }
+
+        if (items.Count == 0)
+        {
+            return snapshot;
+        }
+
+        BoundsRect? inferredSrc = sourceMonitor?.WorkArea
+            ?? (preset == RestoreLayoutPreset.ProportionalDpiScale
+                ? InferReferenceWorkArea(items.Select(x => x.SavedBounds).Where(b => b.IsValidSize).ToArray(), targetMonitor.WorkArea)
+                : null);
+
+        BoundsRect[] snapped = AssignAdaptiveBoundsForSequence(
+            items.Select(x => (x.Role, x.SavedBounds)).ToArray(),
+            preset,
+            targetMonitor,
+            inferredSrc);
+
+        CapturedWindow[] newWindows = snapshot.Windows.ToArray();
+        CapturedExplorerWindow[] newExplorers = snapshot.ExplorerWindows.ToArray();
+        List<CapturedBrowserSession>? newBrowsers = snapshot.Browsers is null
+            ? null
+            : snapshot.Browsers.Select(s => s with { Windows = s.Windows.ToArray() }).ToList();
+
+        for (int idx = 0; idx < items.Count; idx++)
+        {
+            BoundsRect rect = snapped[idx];
+            var item = items[idx];
+            if (item.Kind == "win")
+            {
+                newWindows[item.Index] = newWindows[item.Index] with
+                {
+                    NormalBounds = rect,
+                    ShowCmd = NativeMethods.SwShowNormal
+                };
+            }
+            else if (item.Kind == "exp")
+            {
+                newExplorers[item.Index] = newExplorers[item.Index] with
+                {
+                    NormalBounds = rect,
+                    ShowCmd = NativeMethods.SwShowNormal
+                };
+            }
+            else if (item.Kind == "browser" && newBrowsers is not null)
+            {
+                CapturedBrowserWindow[] bWins = (CapturedBrowserWindow[])newBrowsers[item.BrowserIndex].Windows;
+                bWins[item.Index] = bWins[item.Index] with
+                {
+                    Left = rect.Left,
+                    Top = rect.Top,
+                    Width = rect.Width,
+                    Height = rect.Height,
+                    State = "normal"
+                };
+            }
+        }
+
+        return snapshot with
+        {
+            Windows = newWindows,
+            ExplorerWindows = newExplorers,
+            Browsers = newBrowsers
+        };
+    }
+
+    internal static BoundsRect[] AssignAdaptiveBoundsForSequence(
+        IReadOnlyList<(AdaptivePaneRole Role, BoundsRect SavedBounds)> items,
+        RestoreLayoutPreset preset,
+        MonitorWorkArea targetMonitor,
+        BoundsRect? sourceWorkArea = null)
+    {
+        var results = new BoundsRect[items.Count];
+        if (items.Count == 0)
+        {
+            return results;
+        }
+
+        if (preset == RestoreLayoutPreset.SavedPositions || preset == RestoreLayoutPreset.ProportionalDpiScale)
+        {
+            for (int i = 0; i < items.Count; i++)
+            {
+                results[i] = ComputeAdaptiveSnapBounds(
+                    preset,
+                    targetMonitor,
+                    paneColumn: 0,
+                    paneSlotIndex: 0,
+                    paneSlotCount: 1,
+                    savedBounds: items[i].SavedBounds,
+                    sourceWorkArea: sourceWorkArea);
+            }
+
+            return results;
+        }
+
+        bool hasEditor = items.Any(x => x.Role == AdaptivePaneRole.Editor);
+        bool hasBrowser = items.Any(x => x.Role == AdaptivePaneRole.Browser);
+
+        int[] columns = new int[items.Count];
+        for (int i = 0; i < items.Count; i++)
+        {
+            AdaptivePaneRole role = items[i].Role;
+            if (preset == RestoreLayoutPreset.FocusGrid3Pane)
+            {
+                columns[i] = role switch
+                {
+                    AdaptivePaneRole.Editor => 0,
+                    AdaptivePaneRole.Browser => 1,
+                    _ => (!hasEditor && !hasBrowser) ? (i % 2) : (!hasEditor ? 0 : 2)
+                };
+            }
+            else
+            {
+                // EditorBrowser60_40 or Split50_50
+                columns[i] = role switch
+                {
+                    AdaptivePaneRole.Editor => 0,
+                    AdaptivePaneRole.Browser => 1,
+                    _ => hasEditor && !hasBrowser ? 1 : (!hasEditor && hasBrowser ? 0 : (hasBrowser ? 1 : (i % 2)))
+                };
+            }
+        }
+
+        bool hasBottomRight = preset == RestoreLayoutPreset.FocusGrid3Pane &&
+                              columns.Any(c => c == 1) &&
+                              columns.Any(c => c == 2);
+
+        // If FocusGrid3Pane has column 2 without column 1, promote column 2 to top-right full height (handled by !hasBottomRight).
+        for (int col = 0; col <= 2; col++)
+        {
+            List<int> colIndices = new();
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (columns[i] == col)
+                {
+                    colIndices.Add(i);
+                }
+            }
+
+            for (int slot = 0; slot < colIndices.Count; slot++)
+            {
+                int itemIdx = colIndices[slot];
+                results[itemIdx] = ComputeAdaptiveSnapBounds(
+                    preset,
+                    targetMonitor,
+                    paneColumn: col,
+                    paneSlotIndex: slot,
+                    paneSlotCount: colIndices.Count,
+                    hasBottomRightPane: hasBottomRight,
+                    savedBounds: items[itemIdx].SavedBounds,
+                    sourceWorkArea: sourceWorkArea);
+            }
+        }
+
+        return results;
+    }
+
+    private static MonitorWorkArea SelectTargetMonitorForSnapshot(
+        SessionSnapshot snapshot,
+        IReadOnlyList<MonitorWorkArea> monitors)
+    {
+        if (monitors.Count == 0)
+        {
+            return new MonitorWorkArea(
+                new BoundsRect(0, 0, 1920, 1080),
+                new BoundsRect(0, 0, 1920, 1040),
+                IsPrimary: true);
+        }
+
+        MonitorWorkArea primary = monitors.FirstOrDefault(m => m.IsPrimary) ?? monitors[0];
+        if (snapshot.Windows.Count > 0 && snapshot.Windows[0].NormalBounds.IsValidSize)
+        {
+            (_, MonitorWorkArea best) = ComputeMonitorClamp(snapshot.Windows[0].NormalBounds, monitors);
+            return best;
+        }
+
+        return primary;
+    }
+
     internal static async Task<RestoreSummary> RestoreWorkspacePlanAsync(
         WorkspaceRestorePlan plan,
         BrowserBridgeServer? browserBridge = null,
@@ -989,6 +1402,29 @@ internal static class SessionRestorer
         int alreadyRunning = 0;
         int missing = 0;
         int browserRestored = 0;
+
+        IReadOnlyList<MonitorWorkArea> monitors = WindowCapture.GetMonitorWorkAreas();
+        MonitorWorkArea targetMonitor = monitors.FirstOrDefault(m => m.IsPrimary) ?? new MonitorWorkArea(
+            new BoundsRect(0, 0, 1920, 1080),
+            new BoundsRect(0, 0, 1920, 1040),
+            IsPrimary: true);
+
+        var roleItems = new List<(AdaptivePaneRole Role, BoundsRect SavedBounds)>();
+        foreach (WorkspaceDesktopTarget app in plan.DesktopApps)
+        {
+            roleItems.Add((ClassifyPaneRole(app.ExePath), targetMonitor.WorkArea));
+        }
+
+        int browserRoleIndex = -1;
+        if (plan.BrowserTabs.Count > 0)
+        {
+            browserRoleIndex = roleItems.Count;
+            roleItems.Add((AdaptivePaneRole.Browser, new BoundsRect(100, 80, 1280, 840)));
+        }
+
+        BoundsRect[] snappedSlots = plan.LayoutPreset != RestoreLayoutPreset.SavedPositions
+            ? AssignAdaptiveBoundsForSequence(roleItems, plan.LayoutPreset, targetMonitor)
+            : Array.Empty<BoundsRect>();
 
         List<CapturedWindow> running = WindowCapture.CaptureWindows();
         var runningExeCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -1001,8 +1437,9 @@ internal static class SessionRestorer
             }
         }
 
-        foreach (WorkspaceDesktopTarget app in plan.DesktopApps)
+        for (int appIdx = 0; appIdx < plan.DesktopApps.Count; appIdx++)
         {
+            WorkspaceDesktopTarget app = plan.DesktopApps[appIdx];
             cancellationToken.ThrowIfCancellationRequested();
 
             string exactKey = $"{app.ExePath}|{app.DocPath ?? string.Empty}";
@@ -1027,6 +1464,10 @@ internal static class SessionRestorer
 
             try
             {
+                HashSet<nint>? beforeHwnds = plan.LayoutPreset != RestoreLayoutPreset.SavedPositions
+                    ? CaptureCurrentAppHwnds(isBridgeBrowserOwned: null)
+                    : null;
+
                 var psi = new ProcessStartInfo(app.ExePath)
                 {
                     UseShellExecute = false,
@@ -1049,6 +1490,21 @@ internal static class SessionRestorer
                 if (p is not null)
                 {
                     appsLaunched++;
+                    if (beforeHwnds is not null && appIdx < snappedSlots.Length)
+                    {
+                        var dummy = new CapturedWindow(
+                            app.ExePath,
+                            app.DocPath,
+                            false,
+                            null,
+                            snappedSlots[appIdx],
+                            NativeMethods.SwShowNormal);
+                        nint hwnd = WaitForNewAppWindow(GetSafeProcessId(p), dummy, beforeHwnds, isBridgeBrowserOwned: null, cancellationToken);
+                        if (hwnd != 0)
+                        {
+                            ApplyWindowPlacementWithStabilize(hwnd, snappedSlots[appIdx], NativeMethods.SwShowNormal, monitors, cancellationToken);
+                        }
+                    }
                 }
                 else
                 {
@@ -1072,7 +1528,17 @@ internal static class SessionRestorer
                 ScrollY: 0,
                 Title: t.Title)).ToList();
 
-            var restoreWin = new CapturedBrowserWindow(100, 80, 1280, 840, "normal", tabs);
+            BoundsRect browserRect = browserRoleIndex >= 0 && browserRoleIndex < snappedSlots.Length
+                ? snappedSlots[browserRoleIndex]
+                : ComputeMonitorClamp(new BoundsRect(100, 80, 1280, 840), monitors).ClampedScreenBounds;
+
+            var restoreWin = new CapturedBrowserWindow(
+                browserRect.Left,
+                browserRect.Top,
+                browserRect.Width,
+                browserRect.Height,
+                "normal",
+                tabs);
             browserRestored = await browserBridge.RestoreWorkspaceWithTabGroupAsync(
                 [restoreWin],
                 plan.TimestampLabel,

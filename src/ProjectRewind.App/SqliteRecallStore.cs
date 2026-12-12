@@ -6,7 +6,7 @@ namespace ProjectRewind.App;
 
 internal sealed class SqliteRecallStore
 {
-    private const int CurrentSchemaVersion = 3;
+    private const int CurrentSchemaVersion = 4;
     private readonly string _dbPath;
     private readonly string _connectionString;
     private readonly object _writeLock = new();
@@ -316,6 +316,79 @@ internal sealed class SqliteRecallStore
         }
     }
 
+    internal long RecordClipboardSnippet(
+        long timestampUtcMs,
+        string kind,
+        string appName,
+        string windowTitle,
+        string? exePath,
+        string? docPath,
+        string content,
+        int redactedCount,
+        IReadOnlyList<RecallTabEntry>? tabs = null)
+    {
+        if (string.IsNullOrWhiteSpace(content))
+        {
+            return 0;
+        }
+
+        string safeKind = string.IsNullOrWhiteSpace(kind) ? "Snippet" : kind.Trim();
+        string safeApp = string.IsNullOrWhiteSpace(appName) ? "Unknown" : appName.Trim();
+        string safeTitle = windowTitle ?? string.Empty;
+        string contentHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(content)));
+
+        lock (_writeLock)
+        {
+            using (SqliteConnection checkConn = OpenConnection())
+            using (SqliteCommand dupCmd = checkConn.CreateCommand())
+            {
+                dupCmd.CommandText = """
+                    SELECT content_hash
+                    FROM clipboard_snippets
+                    WHERE captured_utc >= $minTs
+                    ORDER BY captured_utc DESC, id DESC
+                    LIMIT 1;
+                    """;
+                dupCmd.Parameters.AddWithValue("$minTs", timestampUtcMs - 300_000);
+                if (dupCmd.ExecuteScalar() is string lastHash &&
+                    string.Equals(lastHash, contentHash, StringComparison.Ordinal))
+                {
+                    return 0;
+                }
+            }
+
+            long snapshotId = RecordSnapshotOrIncrementDwell(
+                timestampUtcMs,
+                safeApp,
+                safeTitle,
+                exePath,
+                docPath,
+                0,
+                tabs ?? Array.Empty<RecallTabEntry>(),
+                0);
+
+            using SqliteConnection conn = OpenConnection();
+            using SqliteCommand insert = conn.CreateCommand();
+            insert.CommandText = """
+                INSERT INTO clipboard_snippets (
+                    snapshot_id, captured_utc, kind, app_name, window_title, content, redacted_count, content_hash
+                ) VALUES (
+                    $sid, $ts, $kind, $app, $title, $content, $redacted, $hash
+                ) RETURNING id;
+                """;
+            insert.Parameters.AddWithValue("$sid", snapshotId);
+            insert.Parameters.AddWithValue("$ts", timestampUtcMs);
+            insert.Parameters.AddWithValue("$kind", safeKind);
+            insert.Parameters.AddWithValue("$app", safeApp);
+            insert.Parameters.AddWithValue("$title", safeTitle);
+            insert.Parameters.AddWithValue("$content", content);
+            insert.Parameters.AddWithValue("$redacted", Math.Max(0, redactedCount));
+            insert.Parameters.AddWithValue("$hash", contentHash);
+
+            return Convert.ToInt64(insert.ExecuteScalar());
+        }
+    }
+
     internal long GetLatestSnapshotId()
     {
         lock (_writeLock)
@@ -478,7 +551,8 @@ internal sealed class SqliteRecallStore
                     s.active_app_name,
                     s.active_window_title,
                     c.label,
-                    EXISTS(SELECT 1 FROM pinned_moments pm WHERE pm.snapshot_id = s.id) AS has_pin
+                    EXISTS(SELECT 1 FROM pinned_moments pm WHERE pm.snapshot_id = s.id) AS has_pin,
+                    (SELECT COUNT(*) FROM clipboard_snippets cs WHERE cs.snapshot_id = s.id) AS clip_count
                 FROM snapshots s
                 LEFT JOIN context_clusters c ON c.id = s.context_cluster_id
                 WHERE s.timestamp_utc BETWEEN $start AND $end
@@ -498,7 +572,8 @@ internal sealed class SqliteRecallStore
                     reader.GetString(4),
                     reader.GetString(5),
                     reader.IsDBNull(6) ? null : reader.GetString(6),
-                    reader.GetInt32(7) != 0));
+                    reader.GetInt32(7) != 0,
+                    reader.GetInt32(8)));
             }
         }
 
@@ -551,7 +626,8 @@ internal sealed class SqliteRecallStore
         string? preferredAppName,
         bool isPdfIntent,
         bool pinnedOnly,
-        int limit = 60)
+        int limit = 60,
+        bool clipboardOnly = false)
     {
         using SqliteConnection conn = OpenConnection();
         using SqliteCommand cmd = conn.CreateCommand();
@@ -573,7 +649,8 @@ internal sealed class SqliteRecallStore
                     NULL AS matched_domain,
                     (SELECT pm0.note FROM pinned_moments pm0 WHERE pm0.snapshot_id = s.id ORDER BY pm0.id DESC LIMIT 1) AS pinned_note,
                     s.active_window_title AS snippet,
-                    -h.rank AS base_score
+                    -h.rank AS base_score,
+                    0 AS is_clipboard
                 FROM fts_hits h
                 INNER JOIN snapshots s ON s.id = (h.rowid >> 2)
                 WHERE (h.rowid & 3) = 1
@@ -589,7 +666,8 @@ internal sealed class SqliteRecallStore
                     bt.domain AS matched_domain,
                     (SELECT pm0.note FROM pinned_moments pm0 WHERE pm0.snapshot_id = s.id ORDER BY pm0.id DESC LIMIT 1) AS pinned_note,
                     bt.title || ' (' || bt.domain || ')' AS snippet,
-                    -h.rank AS base_score
+                    -h.rank AS base_score,
+                    0 AS is_clipboard
                 FROM fts_hits h
                 INNER JOIN browser_tabs bt ON bt.id = (h.rowid >> 2)
                 INNER JOIN snapshots s ON s.id = bt.snapshot_id
@@ -606,11 +684,30 @@ internal sealed class SqliteRecallStore
                     NULL AS matched_domain,
                     pm.note AS pinned_note,
                     'Pin: ' || pm.note AS snippet,
-                    -h.rank + 1.5 AS base_score
+                    -h.rank + 1.5 AS base_score,
+                    0 AS is_clipboard
                 FROM fts_hits h
                 INNER JOIN pinned_moments pm ON pm.id = (h.rowid >> 2)
                 INNER JOIN snapshots s ON s.id = pm.snapshot_id
                 WHERE (h.rowid & 3) = 3
+
+                UNION ALL
+
+                SELECT
+                    s.id AS snapshot_id,
+                    cs.captured_utc AS timestamp_utc,
+                    cs.app_name AS active_app_name,
+                    cs.window_title AS active_window_title,
+                    NULL AS matched_url,
+                    NULL AS matched_domain,
+                    (SELECT pm0.note FROM pinned_moments pm0 WHERE pm0.snapshot_id = s.id ORDER BY pm0.id DESC LIMIT 1) AS pinned_note,
+                    '[' || cs.kind || '] ' || replace(replace(substr(cs.content, 1, 140), char(13), ' '), char(10), ' ') AS snippet,
+                    -h.rank + 1.2 AS base_score,
+                    1 AS is_clipboard
+                FROM fts_hits h
+                INNER JOIN clipboard_snippets cs ON cs.id = (h.rowid >> 2)
+                INNER JOIN snapshots s ON s.id = cs.snapshot_id
+                WHERE (h.rowid & 3) = 0
             )
             SELECT
                 snapshot_id,
@@ -636,6 +733,7 @@ internal sealed class SqliteRecallStore
             WHERE ($startMs IS NULL OR timestamp_utc >= $startMs)
               AND ($endMs IS NULL OR timestamp_utc <= $endMs)
               AND ($pinnedOnly = 0 OR pinned_note IS NOT NULL)
+              AND ($clipboardOnly = 0 OR is_clipboard = 1)
             GROUP BY snapshot_id
             ORDER BY final_score DESC, timestamp_utc DESC
             LIMIT $limit;
@@ -648,6 +746,7 @@ internal sealed class SqliteRecallStore
         cmd.Parameters.AddWithValue("$startMs", (object?)startUtcMs ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$endMs", (object?)endUtcMs ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$pinnedOnly", pinnedOnly ? 1 : 0);
+        cmd.Parameters.AddWithValue("$clipboardOnly", clipboardOnly ? 1 : 0);
         cmd.Parameters.AddWithValue("$limit", Math.Clamp(limit, 1, 200));
 
         var results = new List<RecallSearchHit>();
@@ -678,7 +777,8 @@ internal sealed class SqliteRecallStore
         string? preferredAppName,
         bool isPdfIntent,
         bool pinnedOnly,
-        int candidateCap = 2000)
+        int candidateCap = 2000,
+        bool clipboardOnly = false)
     {
         using SqliteConnection conn = OpenConnection();
         using SqliteCommand cmd = conn.CreateCommand();
@@ -693,11 +793,14 @@ internal sealed class SqliteRecallStore
                     s.active_doc_path
                 ) AS matched_url,
                 (SELECT bt.domain FROM browser_tabs bt WHERE bt.snapshot_id = s.id ORDER BY bt.is_active DESC, bt.id ASC LIMIT 1) AS matched_domain,
-                (SELECT pm.note FROM pinned_moments pm WHERE pm.snapshot_id = s.id ORDER BY pm.id DESC LIMIT 1) AS pinned_note
+                (SELECT pm.note FROM pinned_moments pm WHERE pm.snapshot_id = s.id ORDER BY pm.id DESC LIMIT 1) AS pinned_note,
+                (SELECT '[' || cs1.kind || '] ' || replace(replace(substr(cs1.content, 1, 140), char(13), ' '), char(10), ' ')
+                 FROM clipboard_snippets cs1 WHERE cs1.snapshot_id = s.id ORDER BY cs1.id DESC LIMIT 1) AS clip_preview
             FROM snapshots s
             WHERE ($startMs IS NULL OR s.timestamp_utc >= $startMs)
               AND ($endMs IS NULL OR s.timestamp_utc <= $endMs)
               AND ($pinnedOnly = 0 OR EXISTS(SELECT 1 FROM pinned_moments pm2 WHERE pm2.snapshot_id = s.id))
+              AND ($clipboardOnly = 0 OR EXISTS(SELECT 1 FROM clipboard_snippets cs0 WHERE cs0.snapshot_id = s.id))
               AND ($prefDom IS NULL OR EXISTS(SELECT 1 FROM browser_tabs bt2 WHERE bt2.snapshot_id = s.id AND LOWER(bt2.domain) = LOWER($prefDom)))
               AND ($prefApp IS NULL OR LOWER(s.active_app_name) = LOWER($prefApp))
               AND ($pdfIntent = 0 OR (
@@ -713,6 +816,7 @@ internal sealed class SqliteRecallStore
         cmd.Parameters.AddWithValue("$startMs", (object?)startUtcMs ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$endMs", (object?)endUtcMs ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$pinnedOnly", pinnedOnly ? 1 : 0);
+        cmd.Parameters.AddWithValue("$clipboardOnly", clipboardOnly ? 1 : 0);
         cmd.Parameters.AddWithValue("$prefDom", (object?)preferredDomain ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$prefApp", (object?)preferredAppName ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$pdfIntent", isPdfIntent ? 1 : 0);
@@ -726,9 +830,12 @@ internal sealed class SqliteRecallStore
             string? url = reader.IsDBNull(4) ? null : reader.GetString(4);
             string? domain = reader.IsDBNull(5) ? null : reader.GetString(5);
             string? pinnedNote = reader.IsDBNull(6) ? null : reader.GetString(6);
-            string snippet = !string.IsNullOrEmpty(pinnedNote)
-                ? $"Pin: {pinnedNote}"
-                : (!string.IsNullOrEmpty(domain) ? $"{title} ({domain})" : title);
+            string? clipPreview = reader.IsDBNull(7) ? null : reader.GetString(7);
+            string snippet = !string.IsNullOrEmpty(clipPreview) && (clipboardOnly || string.IsNullOrEmpty(pinnedNote))
+                ? clipPreview
+                : !string.IsNullOrEmpty(pinnedNote)
+                    ? $"Pin: {pinnedNote}"
+                    : (!string.IsNullOrEmpty(domain) ? $"{title} ({domain})" : title);
 
             results.Add(new RecallSearchHit(
                 reader.GetInt64(0),
@@ -902,6 +1009,15 @@ internal sealed class SqliteRecallStore
                 long cutoffMs = now.AddDays(-retentionDays).ToUnixTimeMilliseconds();
                 thumbsDeleted += DeleteThumbnailsForWhere(conn, "s.timestamp_utc < $cutoff" + (prunePinned ? "" : " AND NOT EXISTS(SELECT 1 FROM pinned_moments pm WHERE pm.snapshot_id = s.id)"), ("$cutoff", cutoffMs));
 
+                using (SqliteCommand delExpiredClips = conn.CreateCommand())
+                {
+                    delExpiredClips.CommandText = prunePinned
+                        ? "DELETE FROM clipboard_snippets WHERE snapshot_id IN (SELECT id FROM snapshots WHERE timestamp_utc < $cutoff);"
+                        : "DELETE FROM clipboard_snippets WHERE snapshot_id IN (SELECT id FROM snapshots WHERE timestamp_utc < $cutoff AND NOT EXISTS(SELECT 1 FROM pinned_moments pm WHERE pm.snapshot_id = snapshots.id));";
+                    delExpiredClips.Parameters.AddWithValue("$cutoff", cutoffMs);
+                    delExpiredClips.ExecuteNonQuery();
+                }
+
                 using SqliteCommand delExpired = conn.CreateCommand();
                 delExpired.CommandText = prunePinned
                     ? "DELETE FROM snapshots WHERE timestamp_utc < $cutoff;"
@@ -942,6 +1058,12 @@ internal sealed class SqliteRecallStore
 
                 string batchCsv = string.Join(",", batchIds);
                 thumbsDeleted += DeleteThumbnailsForWhere(conn, $"s.id IN ({batchCsv})");
+
+                using (SqliteCommand delClipBatch = conn.CreateCommand())
+                {
+                    delClipBatch.CommandText = $"DELETE FROM clipboard_snippets WHERE snapshot_id IN ({batchCsv});";
+                    delClipBatch.ExecuteNonQuery();
+                }
 
                 using (SqliteCommand delBatch = conn.CreateCommand())
                 {
@@ -1075,6 +1197,7 @@ internal sealed class SqliteRecallStore
     {
         var snapshots = new List<RecallSnapshotRecord>();
         var tabsBySnapshot = new Dictionary<long, List<RecallTabEntry>>();
+        var clipsBySnapshot = new Dictionary<long, List<ClipboardSnippetRecord>>();
 
         using (SqliteCommand snapCmd = conn.CreateCommand())
         {
@@ -1096,7 +1219,9 @@ internal sealed class SqliteRecallStore
             {
                 long id = reader.GetInt64(0);
                 var tabs = new List<RecallTabEntry>();
+                var clips = new List<ClipboardSnippetRecord>();
                 tabsBySnapshot[id] = tabs;
+                clipsBySnapshot[id] = clips;
                 snapshots.Add(new RecallSnapshotRecord(
                     id,
                     reader.GetInt64(1),
@@ -1108,7 +1233,8 @@ internal sealed class SqliteRecallStore
                     reader.IsDBNull(7) ? null : reader.GetInt64(7),
                     reader.IsDBNull(8) ? null : reader.GetString(8),
                     reader.GetInt64(9),
-                    tabs));
+                    tabs,
+                    clips));
             }
         }
 
@@ -1147,6 +1273,39 @@ internal sealed class SqliteRecallStore
                         reader.GetString(6),
                         reader.GetInt32(7) != 0,
                         reader.GetInt64(8)));
+                }
+            }
+        }
+
+        using (SqliteCommand clipCmd = conn.CreateCommand())
+        {
+            clipCmd.CommandText = $"""
+                SELECT cs.id, cs.snapshot_id, cs.captured_utc, cs.kind, cs.app_name, cs.window_title, cs.content, cs.redacted_count
+                FROM clipboard_snippets cs
+                INNER JOIN snapshots s ON s.id = cs.snapshot_id
+                WHERE {whereClause}
+                ORDER BY cs.captured_utc ASC, cs.id ASC;
+                """;
+            foreach ((string name, object val) in parameters)
+            {
+                clipCmd.Parameters.AddWithValue(name, val);
+            }
+
+            using SqliteDataReader reader = clipCmd.ExecuteReader();
+            while (reader.Read())
+            {
+                long sid = reader.GetInt64(1);
+                if (clipsBySnapshot.TryGetValue(sid, out List<ClipboardSnippetRecord>? list))
+                {
+                    list.Add(new ClipboardSnippetRecord(
+                        reader.GetInt64(0),
+                        sid,
+                        reader.GetInt64(2),
+                        reader.GetString(3),
+                        reader.GetString(4),
+                        reader.GetString(5),
+                        reader.GetString(6),
+                        reader.GetInt32(7)));
                 }
             }
         }
@@ -1644,6 +1803,59 @@ internal sealed class SqliteRecallStore
             rec3.Parameters.AddWithValue("$ts", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
             rec3.Parameters.AddWithValue("$desc", "Phase 4 daily_recaps cache & zstd archived_payloads");
             rec3.ExecuteNonQuery();
+
+            tx.Commit();
+            currentVersion = 3;
+        }
+
+        if (currentVersion < 4)
+        {
+            using SqliteTransaction tx = conn.BeginTransaction();
+            using SqliteCommand migrate4 = conn.CreateCommand();
+            migrate4.Transaction = tx;
+            migrate4.CommandText = """
+                CREATE TABLE IF NOT EXISTS clipboard_snippets (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    snapshot_id INTEGER NOT NULL REFERENCES snapshots(id) ON DELETE CASCADE,
+                    captured_utc INTEGER NOT NULL,
+                    kind TEXT NOT NULL,
+                    app_name TEXT NOT NULL,
+                    window_title TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    redacted_count INTEGER NOT NULL DEFAULT 0,
+                    content_hash TEXT NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_clipboard_snapshot ON clipboard_snippets(snapshot_id, captured_utc ASC);
+                CREATE INDEX IF NOT EXISTS idx_clipboard_captured ON clipboard_snippets(captured_utc DESC);
+
+                CREATE TRIGGER IF NOT EXISTS trg_clip_ai AFTER INSERT ON clipboard_snippets BEGIN
+                    INSERT INTO recall_fts(rowid, title, url, domain, app_name, note)
+                    VALUES (new.id * 4, new.window_title, '', new.kind, new.app_name, new.content);
+                END;
+
+                CREATE TRIGGER IF NOT EXISTS trg_clip_au AFTER UPDATE OF window_title, kind, app_name, content ON clipboard_snippets BEGIN
+                    DELETE FROM recall_fts WHERE rowid = old.id * 4;
+                    INSERT INTO recall_fts(rowid, title, url, domain, app_name, note)
+                    VALUES (new.id * 4, new.window_title, '', new.kind, new.app_name, new.content);
+                END;
+
+                CREATE TRIGGER IF NOT EXISTS trg_clip_ad AFTER DELETE ON clipboard_snippets BEGIN
+                    DELETE FROM recall_fts WHERE rowid = old.id * 4;
+                END;
+                """;
+            migrate4.ExecuteNonQuery();
+
+            using SqliteCommand rec4 = conn.CreateCommand();
+            rec4.Transaction = tx;
+            rec4.CommandText = """
+                INSERT INTO schema_migrations (version, applied_utc, description)
+                VALUES ($ver, $ts, $desc);
+                """;
+            rec4.Parameters.AddWithValue("$ver", 4);
+            rec4.Parameters.AddWithValue("$ts", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            rec4.Parameters.AddWithValue("$desc", "Phase 5 secret-safe clipboard_snippets time capsule & FTS5 sync");
+            rec4.ExecuteNonQuery();
 
             tx.Commit();
         }

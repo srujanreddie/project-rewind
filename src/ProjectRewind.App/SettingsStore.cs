@@ -64,6 +64,9 @@ internal sealed class SettingsStore
         int retentionDays = settings.RetentionDays <= 0
             ? 0
             : Math.Clamp(settings.RetentionDays, 1, 3650);
+        RestoreLayoutPreset layoutPreset = Enum.IsDefined(settings.LayoutPreset)
+            ? settings.LayoutPreset
+            : RestoreLayoutPreset.SavedPositions;
 
         return settings with
         {
@@ -73,7 +76,8 @@ internal sealed class SettingsStore
             PauseHotkey = hotkey,
             PinHotkey = pinHotkey,
             MaxStorageCapMb = maxCapMb,
-            RetentionDays = retentionDays
+            RetentionDays = retentionDays,
+            LayoutPreset = layoutPreset
         };
     }
 

@@ -11,7 +11,8 @@ internal sealed record ParsedRecallQuery(
     string? PreferredDomain,
     string? PreferredAppName,
     bool IsPdfIntent,
-    bool PinnedOnly);
+    bool PinnedOnly,
+    bool ClipboardOnly = false);
 
 internal static class SearchQueryEngine
 {
@@ -42,11 +43,18 @@ internal static class SearchQueryEngine
         long? startUtcMs = null;
         long? endUtcMs = null;
         bool pinnedOnly = pinnedOnlyFlag;
+        bool clipboardOnly = false;
 
         if (text.Contains("is:pinned", StringComparison.OrdinalIgnoreCase))
         {
             pinnedOnly = true;
             text = Regex.Replace(text, @"\bis:pinned\b", " ", RegexOptions.IgnoreCase).Trim();
+        }
+
+        if (Regex.IsMatch(text, @"\b(?:clip:|is:clip\b|has:clip\b)", RegexOptions.IgnoreCase))
+        {
+            clipboardOnly = true;
+            text = Regex.Replace(text, @"\b(?:is:clip|has:clip)\b|\bclip:\s*", " ", RegexOptions.IgnoreCase).Trim();
         }
 
         Match relMatch = RelativeTimeRegex.Match(text);
@@ -136,7 +144,8 @@ internal static class SearchQueryEngine
             prefDomain,
             prefApp,
             isPdf,
-            pinnedOnly);
+            pinnedOnly,
+            clipboardOnly);
     }
 
     internal static Task<IReadOnlyList<RecallSearchHit>> SearchAsync(
@@ -144,20 +153,23 @@ internal static class SearchQueryEngine
         string? rawQuery,
         bool pinnedOnly = false,
         int limit = 60,
-        DateTimeOffset? nowLocalOverride = null)
-        => Task.Run(() => Search(store, rawQuery, pinnedOnly, limit, nowLocalOverride));
+        DateTimeOffset? nowLocalOverride = null,
+        bool clipboardOnly = false)
+        => Task.Run(() => Search(store, rawQuery, pinnedOnly, limit, nowLocalOverride, clipboardOnly));
 
     internal static IReadOnlyList<RecallSearchHit> Search(
         SqliteRecallStore store,
         string? rawQuery,
         bool pinnedOnly = false,
         int limit = 60,
-        DateTimeOffset? nowLocalOverride = null)
+        DateTimeOffset? nowLocalOverride = null,
+        bool clipboardOnly = false)
     {
         ParsedRecallQuery parsed = ParseQuery(rawQuery, nowLocalOverride, pinnedOnly);
+        bool effectiveClipboardOnly = clipboardOnly || parsed.ClipboardOnly;
         string[] tokens = TokenizeKeywords(parsed.CleanedKeywords);
 
-        // If user asked purely for temporal + entity ("Tuesday afternoon PDF", "yesterday morning", or Pinned list):
+        // If user asked purely for temporal + entity ("Tuesday afternoon PDF", "yesterday morning", Pinned, or clip: list):
         if (tokens.Length == 0 || (tokens.Length == 1 && parsed.IsPdfIntent && tokens[0].Equals("pdf", StringComparison.OrdinalIgnoreCase)))
         {
             return store.QueryFilteredCandidates(
@@ -167,7 +179,8 @@ internal static class SearchQueryEngine
                 parsed.PreferredAppName,
                 parsed.IsPdfIntent,
                 parsed.PinnedOnly,
-                limit);
+                limit,
+                effectiveClipboardOnly);
         }
 
         string ftsExpr = BuildFtsMatchExpression(tokens);
@@ -180,7 +193,8 @@ internal static class SearchQueryEngine
                 parsed.PreferredAppName,
                 parsed.IsPdfIntent,
                 parsed.PinnedOnly,
-                limit).ToList()
+                limit,
+                effectiveClipboardOnly).ToList()
             : new List<RecallSearchHit>();
 
         // Typo-tolerant fallback if FTS returned < 5 hits
@@ -193,7 +207,8 @@ internal static class SearchQueryEngine
                 preferredAppName: null,
                 isPdfIntent: parsed.IsPdfIntent,
                 pinnedOnly: parsed.PinnedOnly,
-                candidateCap: 1500);
+                candidateCap: 1500,
+                clipboardOnly: effectiveClipboardOnly);
 
             var existingIds = ftsHits.Select(h => h.SnapshotId).ToHashSet();
             var fuzzyAdded = new List<RecallSearchHit>();
@@ -245,7 +260,8 @@ internal static class SearchQueryEngine
             candidate.ActiveAppName,
             candidate.MatchedDomain ?? string.Empty,
             candidate.MatchedUrl ?? string.Empty,
-            candidate.PinnedNote ?? string.Empty);
+            candidate.PinnedNote ?? string.Empty,
+            candidate.Snippet ?? string.Empty);
 
         string[] hayWords = TokenizeKeywords(haystack);
         if (hayWords.Length == 0 || queryTokens.Length == 0)

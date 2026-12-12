@@ -61,7 +61,7 @@ public sealed class Phase4StorageRecapExportTests : IDisposable
         verifyConn.Open();
         using SqliteCommand maxVer = verifyConn.CreateCommand();
         maxVer.CommandText = "SELECT MAX(version) FROM schema_migrations;";
-        Assert.Equal(3L, Convert.ToInt64(maxVer.ExecuteScalar()));
+        Assert.Equal(4L, Convert.ToInt64(maxVer.ExecuteScalar()));
     }
 
     [Fact]

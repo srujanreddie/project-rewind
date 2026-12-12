@@ -12,11 +12,18 @@ internal sealed record WorkspaceRestorePlan(
     string Label,
     string TimestampLabel,
     IReadOnlyList<WorkspaceDesktopTarget> DesktopApps,
-    IReadOnlyList<RecallTabEntry> BrowserTabs);
+    IReadOnlyList<RecallTabEntry> BrowserTabs,
+    RestoreLayoutPreset LayoutPreset = RestoreLayoutPreset.SavedPositions);
 
 internal sealed class WorkspaceRestoreDialog : Form
 {
+    private sealed record PresetItem(string Label, RestoreLayoutPreset Preset)
+    {
+        public override string ToString() => Label;
+    }
+
     private readonly ListView _listView;
+    private readonly ComboBox _layoutComboBox;
     private readonly WorkspaceRestorePlan _plan;
 
     public WorkspaceRestoreDialog(WorkspaceRestorePlan plan)
@@ -130,8 +137,36 @@ internal sealed class WorkspaceRestoreDialog : Form
         };
         cancelBtn.FlatAppearance.BorderSize = 0;
 
+        _layoutComboBox = new ComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            Width = 190,
+            Margin = new Padding(0, 3, 12, 0),
+            BackColor = UiTheme.Elevated,
+            ForeColor = UiTheme.TextPrimary
+        };
+        _layoutComboBox.Items.AddRange(new object[]
+        {
+            new PresetItem("Layout: Saved Pixels", RestoreLayoutPreset.SavedPositions),
+            new PresetItem("Layout: 60% Editor / 40% Browser", RestoreLayoutPreset.EditorBrowser60_40),
+            new PresetItem("Layout: 50% / 50% Split", RestoreLayoutPreset.Split50_50),
+            new PresetItem("Layout: 3-Pane Focus Grid", RestoreLayoutPreset.FocusGrid3Pane),
+            new PresetItem("Layout: Proportional Fit", RestoreLayoutPreset.ProportionalDpiScale)
+        });
+        int presetIdx = 0;
+        for (int i = 0; i < _layoutComboBox.Items.Count; i++)
+        {
+            if (_layoutComboBox.Items[i] is PresetItem p && p.Preset == plan.LayoutPreset)
+            {
+                presetIdx = i;
+                break;
+            }
+        }
+        _layoutComboBox.SelectedIndex = presetIdx;
+
         footer.Controls.Add(restoreBtn);
         footer.Controls.Add(cancelBtn);
+        footer.Controls.Add(_layoutComboBox);
 
         Controls.Add(_listView);
         Controls.Add(header);
@@ -163,6 +198,10 @@ internal sealed class WorkspaceRestoreDialog : Form
             }
         }
 
-        return _plan with { DesktopApps = apps, BrowserTabs = tabs };
+        RestoreLayoutPreset selectedPreset = _layoutComboBox.SelectedItem is PresetItem presetItem
+            ? presetItem.Preset
+            : _plan.LayoutPreset;
+
+        return _plan with { DesktopApps = apps, BrowserTabs = tabs, LayoutPreset = selectedPreset };
     }
 }

@@ -138,6 +138,15 @@ internal sealed record SnapshotEnvelope(
     DateTimeOffset CapturedAtUtc,
     string Payload);
 
+internal enum RestoreLayoutPreset
+{
+    SavedPositions = 0,
+    EditorBrowser60_40 = 1,
+    Split50_50 = 2,
+    FocusGrid3Pane = 3,
+    ProportionalDpiScale = 4
+}
+
 internal sealed record AppSettings(
     bool AutoSaveEnabled = true,
     int AutoSaveIntervalSeconds = 10,
@@ -148,7 +157,8 @@ internal sealed record AppSettings(
     string PinHotkey = "Ctrl+Shift+M",
     int MaxStorageCapMb = 5120,
     int RetentionDays = 30,
-    bool PrunePinnedMoments = false);
+    bool PrunePinnedMoments = false,
+    RestoreLayoutPreset LayoutPreset = RestoreLayoutPreset.SavedPositions);
 
 internal enum RecordingState
 {
@@ -202,6 +212,23 @@ internal sealed record RecallTabEntry(
     bool IsActive,
     long DwellMs = 0);
 
+internal sealed record ClipboardSnippetRecord(
+    long Id,
+    long SnapshotId,
+    long CapturedUtcMs,
+    string Kind,
+    string AppName,
+    string WindowTitle,
+    string Content,
+    int RedactedCount = 0);
+
+internal sealed record ClipboardFilterResult(
+    bool ShouldStore,
+    string Content,
+    string Kind,
+    int RedactedCount,
+    string? BlockReason = null);
+
 internal sealed record RecallSnapshotRecord(
     long Id,
     long TimestampUtcMs,
@@ -213,7 +240,8 @@ internal sealed record RecallSnapshotRecord(
     long? ContextClusterId,
     string? ThumbnailPath,
     long DwellMs,
-    IReadOnlyList<RecallTabEntry> BrowserTabs);
+    IReadOnlyList<RecallTabEntry> BrowserTabs,
+    IReadOnlyList<ClipboardSnippetRecord>? ClipboardSnippets = null);
 
 internal sealed record ContextClusterSummary(
     long Id,
@@ -250,7 +278,8 @@ internal sealed record TimelineBucketItem(
     string ActiveAppName,
     string ActiveWindowTitle,
     string? ClusterLabel,
-    bool HasPin);
+    bool HasPin,
+    int ClipboardCount = 0);
 
 internal sealed record TimelineDayBucket(
     DateOnly LocalDate,

@@ -41,6 +41,7 @@ internal static class NativeMethods
     internal const int WmEndSession = 0x0016;
     internal const int WmWtsSessionChange = 0x02B1;
     internal const int WmHotKey = 0x0312;
+    internal const int WmClipboardUpdate = 0x031D;
 
     internal const uint WtsNotifyForThisSession = 0;
     internal const int WtsSessionLock = 0x7;
@@ -367,4 +368,15 @@ internal static class NativeMethods
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool UnregisterHotKey(nint hWnd, int id);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool AddClipboardFormatListener(nint hwnd);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool RemoveClipboardFormatListener(nint hwnd);
+
+    [DllImport("user32.dll")]
+    internal static extern nint GetClipboardOwner();
 }

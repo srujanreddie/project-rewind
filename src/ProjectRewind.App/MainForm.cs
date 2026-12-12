@@ -21,10 +21,12 @@ internal sealed class MainForm : Form
     private readonly TextBox _searchBox;
     private readonly Button _searchButton;
     private readonly Button _pinnedFilterButton;
+    private readonly Button _clipboardFilterButton;
     private readonly Button _clearSearchButton;
 
     private readonly CheckBox _autoSaveCheckBox;
     private readonly ComboBox _intervalComboBox;
+    private readonly ComboBox _layoutPresetComboBox;
     private readonly NumericUpDown _dwellSecondsUpDown;
     private readonly CheckBox _startWithWindowsCheckBox;
     private readonly CheckBox _minimizeToTrayCheckBox;
@@ -58,12 +60,18 @@ internal sealed class MainForm : Form
     private RecallSnapshotRecord? _displayedRecallSnapshot;
     private bool _isSearchMode;
     private bool _isPinnedFilterActive;
+    private bool _isClipboardFilterActive;
     private bool _isShowingLivePreview;
     private bool _suppressUiEvents;
     private bool _previewReady;
     private bool _shownMinimizeHint;
 
     private sealed record IntervalOption(string Label, int Seconds)
+    {
+        public override string ToString() => Label;
+    }
+
+    private sealed record LayoutOption(string Label, RestoreLayoutPreset Preset)
     {
         public override string ToString() => Label;
     }
@@ -93,7 +101,8 @@ internal sealed class MainForm : Form
         ClusterApp,
         ClusterTab,
         TimelineApp,
-        TimelineTab
+        TimelineTab,
+        ClipboardSnippet
     }
 
     public MainForm(TrayAppContext controller)
@@ -280,14 +289,38 @@ internal sealed class MainForm : Form
         {
             Text = "Context View Only",
             AutoSize = true,
-            Margin = new Padding(0, 6, 4, 2)
+            Margin = new Padding(0, 6, 14, 2)
         };
         _contextViewOnlyCheckBox.CheckedChanged += (_, _) => RefreshWorkspacesAndSelection(selectLatestAutoSave: false);
+
+        var layoutLabel = new Label
+        {
+            Text = "Restore Layout:",
+            AutoSize = true,
+            Margin = new Padding(0, 7, 6, 2)
+        };
+
+        _layoutPresetComboBox = new ComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            Width = 175,
+            Margin = new Padding(0, 3, 4, 2)
+        };
+        _layoutPresetComboBox.Items.AddRange(new object[]
+        {
+            new LayoutOption("Saved Pixels", RestoreLayoutPreset.SavedPositions),
+            new LayoutOption("60/40 Editor + Browser", RestoreLayoutPreset.EditorBrowser60_40),
+            new LayoutOption("50/50 Split", RestoreLayoutPreset.Split50_50),
+            new LayoutOption("3-Pane Focus Grid", RestoreLayoutPreset.FocusGrid3Pane),
+            new LayoutOption("Proportional Screen Fit", RestoreLayoutPreset.ProportionalDpiScale)
+        });
+        _layoutPresetComboBox.SelectedIndexChanged += (_, _) => PersistSettingsFromControls();
 
         settingsRow.Controls.AddRange(new Control[]
         {
             _autoSaveCheckBox, intervalLabel, _intervalComboBox,
-            _startWithWindowsCheckBox, _minimizeToTrayCheckBox, dwellLabel, _dwellSecondsUpDown, _contextViewOnlyCheckBox
+            _startWithWindowsCheckBox, _minimizeToTrayCheckBox, dwellLabel, _dwellSecondsUpDown,
+            _contextViewOnlyCheckBox, layoutLabel, _layoutPresetComboBox
         });
 
         topStack.Controls.Add(actionRow, 0, 0);
@@ -298,7 +331,7 @@ internal sealed class MainForm : Form
         {
             Dock = DockStyle.Top,
             Height = 44,
-            ColumnCount = 4,
+            ColumnCount = 5,
             Padding = new Padding(12, 6, 12, 6),
             BackColor = UiTheme.Canvas
         };
@@ -306,11 +339,12 @@ internal sealed class MainForm : Form
         searchBarPanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         searchBarPanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         searchBarPanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        searchBarPanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 
         _searchBox = new TextBox
         {
             Dock = DockStyle.Fill,
-            PlaceholderText = "Search recall (e.g. 'Tuesday afternoon PDF', 'yesterday morning', 'githb', 'is:pinned')...",
+            PlaceholderText = "Search recall (e.g. 'clip:sqlite error', 'Tuesday afternoon PDF', 'is:pinned')...",
             BackColor = UiTheme.Elevated,
             ForeColor = UiTheme.TextPrimary,
             BorderStyle = BorderStyle.FixedSingle,
@@ -348,6 +382,24 @@ internal sealed class MainForm : Form
             }
         };
 
+        _clipboardFilterButton = CreateButton("Clips");
+        _clipboardFilterButton.MinimumSize = new Size(0, 28);
+        _clipboardFilterButton.Margin = new Padding(0, 0, 6, 0);
+        _clipboardFilterButton.Click += async (_, _) =>
+        {
+            _isClipboardFilterActive = !_isClipboardFilterActive;
+            _clipboardFilterButton.BackColor = _isClipboardFilterActive
+                ? UiTheme.PrimaryButtonBack
+                : UiTheme.SecondaryButtonBack;
+            _clipboardFilterButton.ForeColor = _isClipboardFilterActive
+                ? UiTheme.PrimaryButtonFore
+                : UiTheme.SecondaryButtonFore;
+            if (_isClipboardFilterActive || _isSearchMode)
+            {
+                await RunSearchAsync();
+            }
+        };
+
         _clearSearchButton = CreateButton("Clear");
         _clearSearchButton.MinimumSize = new Size(0, 28);
         _clearSearchButton.Margin = new Padding(0);
@@ -357,7 +409,8 @@ internal sealed class MainForm : Form
         searchBarPanel.Controls.Add(_searchBox, 0, 0);
         searchBarPanel.Controls.Add(_searchButton, 1, 0);
         searchBarPanel.Controls.Add(_pinnedFilterButton, 2, 0);
-        searchBarPanel.Controls.Add(_clearSearchButton, 3, 0);
+        searchBarPanel.Controls.Add(_clipboardFilterButton, 3, 0);
+        searchBarPanel.Controls.Add(_clearSearchButton, 4, 0);
 
         var divider = new Panel
         {
@@ -561,6 +614,7 @@ internal sealed class MainForm : Form
                 UpdatePreviewCounts();
             }
         };
+        _previewListView.DoubleClick += (_, _) => CopySelectedClipboardSnippet();
 
         _searchResultsListView = new ListView
         {
@@ -723,7 +777,11 @@ internal sealed class MainForm : Form
         _searchResultsListView.Visible = true;
         _previewHeaderLabel.Text = "Searching...";
 
-        IReadOnlyList<RecallSearchHit> hits = await _controller.SearchRecallAsync(rawQuery, _isPinnedFilterActive, 100);
+        IReadOnlyList<RecallSearchHit> hits = await _controller.SearchRecallAsync(
+            rawQuery,
+            _isPinnedFilterActive,
+            100,
+            _isClipboardFilterActive);
         if (IsDisposed)
         {
             return;
@@ -756,7 +814,13 @@ internal sealed class MainForm : Form
             _searchResultsListView.EndUpdate();
         }
 
-        string modeLabel = _isPinnedFilterActive ? "Pinned Moments" : "Search Results";
+        string modeLabel = (_isPinnedFilterActive, _isClipboardFilterActive) switch
+        {
+            (true, true) => "Pinned Clipboard",
+            (true, false) => "Pinned Moments",
+            (false, true) => "Clipboard Snippets",
+            _ => "Search Results"
+        };
         _previewHeaderLabel.Text = $"{modeLabel} ({hits.Count} match(es)) — Double-click to Jump to Timeline";
         SetActionStatus($"Found {hits.Count} match(es).");
     }
@@ -792,6 +856,24 @@ internal sealed class MainForm : Form
         _timelineScrubber.SetRecordedDates(_controller.GetRecordedDates());
         _timelineScrubber.LoadBucket(bucket, hit.SnapshotId);
         _timelineScrubber.JumpToSnapshot(hit.SnapshotId, hit.TimestampUtcMs);
+    }
+
+    private void CopySelectedClipboardSnippet()
+    {
+        if (_displayedRecallSnapshot?.ClipboardSnippets is not { Count: > 0 } clips ||
+            _previewListView.SelectedItems.Count == 0 ||
+            _previewListView.SelectedItems[0].Tag is not PreviewRowTag tag ||
+            tag.Kind != PreviewRowKind.ClipboardSnippet ||
+            tag.Index < 0 ||
+            tag.Index >= clips.Count)
+        {
+            return;
+        }
+
+        ClipboardSnippetRecord clip = clips[tag.Index];
+        _controller.SuppressNextClipboardText(clip.Content);
+        Clipboard.SetText(clip.Content);
+        SetActionStatus($"Copied {clip.Kind.ToLowerInvariant()} snippet from {clip.AppName} back to clipboard.");
     }
 
     private void JumpToClusterById(long clusterId)
@@ -898,6 +980,18 @@ internal sealed class MainForm : Form
 
             _intervalComboBox.SelectedIndex = matchIdx;
             _dwellSecondsUpDown.Value = Math.Clamp(settings.DwellDebounceSeconds, 1, 10);
+
+            int layoutIdx = 0;
+            for (int i = 0; i < _layoutPresetComboBox.Items.Count; i++)
+            {
+                if (_layoutPresetComboBox.Items[i] is LayoutOption lo && lo.Preset == settings.LayoutPreset)
+                {
+                    layoutIdx = i;
+                    break;
+                }
+            }
+
+            _layoutPresetComboBox.SelectedIndex = layoutIdx;
         }
         finally
         {
@@ -913,12 +1007,16 @@ internal sealed class MainForm : Form
         }
 
         int intervalSeconds = _intervalComboBox.SelectedItem is IntervalOption opt ? opt.Seconds : 10;
+        RestoreLayoutPreset layoutPreset = _layoutPresetComboBox.SelectedItem is LayoutOption lo
+            ? lo.Preset
+            : RestoreLayoutPreset.SavedPositions;
         AppSettings updated = _controller.CurrentSettings with
         {
             AutoSaveEnabled = _autoSaveCheckBox.Checked,
             AutoSaveIntervalSeconds = intervalSeconds,
             MinimizeToTrayOnClose = _minimizeToTrayCheckBox.Checked,
-            DwellDebounceSeconds = (int)_dwellSecondsUpDown.Value
+            DwellDebounceSeconds = (int)_dwellSecondsUpDown.Value,
+            LayoutPreset = layoutPreset
         };
 
         _controller.UpdateSettings(updated);
@@ -974,7 +1072,10 @@ internal sealed class MainForm : Form
 
         if (_displayedClusterDetail is not null && _displayedClusterPlan is not null)
         {
-            WorkspaceRestorePlan filteredPlan = BuildFilteredClusterPlanFromPreview(_displayedClusterPlan);
+            WorkspaceRestorePlan filteredPlan = BuildFilteredClusterPlanFromPreview(_displayedClusterPlan) with
+            {
+                LayoutPreset = _controller.CurrentSettings.LayoutPreset
+            };
             if (filteredPlan.DesktopApps.Count == 0 && filteredPlan.BrowserTabs.Count == 0)
             {
                 SetActionStatus("Select at least one app or tab in the cluster preview to restore.");
@@ -1037,7 +1138,10 @@ internal sealed class MainForm : Form
                 return;
             }
 
-            WorkspaceRestorePlan plan = SessionRestorer.BuildWorkspaceRestorePlan(detail);
+            WorkspaceRestorePlan plan = SessionRestorer.BuildWorkspaceRestorePlan(detail) with
+            {
+                LayoutPreset = _controller.CurrentSettings.LayoutPreset
+            };
             if (plan.DesktopApps.Count == 0 && plan.BrowserTabs.Count == 0)
             {
                 SetActionStatus("Context cluster has no launchable apps or browser tabs.");
@@ -1392,6 +1496,38 @@ internal sealed class MainForm : Form
                         Checked = true,
                         ForeColor = tab.IsActive ? UiTheme.TextPrimary : UiTheme.TextSecondary,
                         Tag = new PreviewRowTag(PreviewRowKind.TimelineTab, i)
+                    });
+                }
+            }
+
+            if (snapshot.ClipboardSnippets is { Count: > 0 } clips)
+            {
+                var clipGroup = new ListViewGroup($"Clipboard Time Capsule ({clips.Count}) — Double-click to Copy");
+                _previewListView.Groups.Add(clipGroup);
+                for (int i = 0; i < clips.Count; i++)
+                {
+                    ClipboardSnippetRecord clip = clips[i];
+                    string singleLine = clip.Content.Replace("\r", " ").Replace("\n", " ").Trim();
+                    if (singleLine.Length > 140)
+                    {
+                        singleLine = singleLine[..140] + "...";
+                    }
+
+                    string clipTs = DateTimeOffset.FromUnixTimeMilliseconds(clip.CapturedUtcMs).ToLocalTime().ToString("HH:mm:ss");
+                    string details = clip.RedactedCount > 0
+                        ? $"{clipTs} · {clip.RedactedCount} secret(s) redacted"
+                        : clipTs;
+
+                    _previewListView.Items.Add(new ListViewItem(new[]
+                    {
+                        $"[{clip.Kind}]",
+                        singleLine,
+                        details
+                    }, clipGroup)
+                    {
+                        Checked = false,
+                        ForeColor = UiTheme.TextPrimary,
+                        Tag = new PreviewRowTag(PreviewRowKind.ClipboardSnippet, i)
                     });
                 }
             }
