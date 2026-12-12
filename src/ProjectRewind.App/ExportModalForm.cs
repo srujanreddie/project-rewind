@@ -114,10 +114,10 @@ internal sealed class ExportModalForm : Form
             BackColor = Color.FromArgb(24, 24, 30)
         };
 
-        var saveBtn = MakeBtn("Save to File...", Color.FromArgb(37, 99, 235), Color.White);
+        var saveBtn = MakeBtn("Save to File...", UiTheme.PrimaryButtonBack, UiTheme.PrimaryButtonFore);
         saveBtn.Click += (_, _) => SaveToFile();
 
-        var copyBtn = MakeBtn("Copy to Clipboard", Color.FromArgb(39, 39, 48), Color.White);
+        var copyBtn = MakeBtn("Copy to Clipboard", UiTheme.Elevated, UiTheme.TextPrimary);
         copyBtn.Click += (_, _) =>
         {
             if (!string.IsNullOrEmpty(_previewBox.Text))

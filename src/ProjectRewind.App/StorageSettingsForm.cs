@@ -117,7 +117,7 @@ internal sealed class StorageSettingsForm : Form
         {
             Text = string.Empty,
             AutoSize = true,
-            ForeColor = Color.FromArgb(34, 197, 94),
+            ForeColor = UiTheme.TextSecondary,
             Margin = new Padding(0, 4, 0, 8)
         };
 
@@ -135,8 +135,9 @@ internal sealed class StorageSettingsForm : Form
             Width = 115,
             Height = 30,
             FlatStyle = FlatStyle.Flat,
-            BackColor = Color.FromArgb(37, 99, 235),
-            ForeColor = Color.White
+            BackColor = UiTheme.PrimaryButtonBack,
+            ForeColor = UiTheme.PrimaryButtonFore,
+            Font = new Font("Segoe UI Semibold", 9f)
         };
         saveBtn.FlatAppearance.BorderSize = 0;
 
@@ -147,10 +148,11 @@ internal sealed class StorageSettingsForm : Form
             Width = 85,
             Height = 30,
             FlatStyle = FlatStyle.Flat,
-            BackColor = Color.FromArgb(45, 45, 54),
-            ForeColor = Color.White
+            BackColor = UiTheme.Elevated,
+            ForeColor = UiTheme.TextPrimary
         };
-        cancelBtn.FlatAppearance.BorderSize = 0;
+        cancelBtn.FlatAppearance.BorderSize = 1;
+        cancelBtn.FlatAppearance.BorderColor = UiTheme.Border;
 
         var pruneNowBtn = new Button
         {
@@ -158,10 +160,11 @@ internal sealed class StorageSettingsForm : Form
             Width = 135,
             Height = 30,
             FlatStyle = FlatStyle.Flat,
-            BackColor = Color.FromArgb(234, 88, 12),
-            ForeColor = Color.White
+            BackColor = UiTheme.Elevated,
+            ForeColor = UiTheme.TextPrimary
         };
-        pruneNowBtn.FlatAppearance.BorderSize = 0;
+        pruneNowBtn.FlatAppearance.BorderSize = 1;
+        pruneNowBtn.FlatAppearance.BorderColor = UiTheme.Border;
         pruneNowBtn.Click += async (_, _) =>
         {
             pruneNowBtn.Enabled = false;

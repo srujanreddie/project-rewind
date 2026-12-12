@@ -9,15 +9,14 @@ internal sealed class MainForm : Form
 
     private readonly Button _saveNowButton;
     private readonly Button _restoreSelectedButton;
-    private readonly Button _refreshLiveButton;
-    private readonly Button _openFolderButton;
-    private readonly Button _setupExtensionButton;
     private readonly Button _pauseResumeButton;
     private readonly Button _pinMomentButton;
-    private readonly Button _privacyRulesButton;
     private readonly Button _dailyRecapButton;
     private readonly Button _exportButton;
-    private readonly Button _storageButton;
+    private readonly Button _toolsButton;
+    private readonly ContextMenuStrip _toolsMenu;
+    private readonly ToolStripMenuItem _refreshLiveMenuItem;
+    private readonly ToolStripMenuItem _extensionMenuItem;
 
     private readonly TextBox _searchBox;
     private readonly Button _searchButton;
@@ -108,17 +107,17 @@ internal sealed class MainForm : Form
         Size = new Size(1180, 780);
         AutoScaleMode = AutoScaleMode.Dpi;
         Font = new Font("Segoe UI", 9.5f);
-        BackColor = Color.FromArgb(16, 16, 20);
-        ForeColor = Color.FromArgb(244, 244, 245);
+        BackColor = UiTheme.Canvas;
+        ForeColor = UiTheme.TextPrimary;
 
-        // Top control panel (High-Contrast Dark Mode)
+        // Top control panel (Minimal Monochrome)
         var topPanel = new Panel
         {
             Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             Padding = new Padding(12, 10, 12, 8),
-            BackColor = Color.FromArgb(24, 24, 30)
+            BackColor = UiTheme.Surface
         };
 
         var topStack = new TableLayoutPanel
@@ -138,46 +137,60 @@ internal sealed class MainForm : Form
             Margin = new Padding(0, 0, 0, 6)
         };
 
-        _saveNowButton = CreateButton("Save Snapshot Now", Color.FromArgb(37, 99, 235), Color.White);
+        _saveNowButton = CreateButton("Save Snapshot", primary: true);
         _saveNowButton.Click += async (_, _) => await RunBusyActionAsync(SaveSnapshotNowAsync);
 
-        _restoreSelectedButton = CreateButton("Restore Selected", Color.FromArgb(22, 163, 74), Color.White);
+        _restoreSelectedButton = CreateButton("Restore Selected");
         _restoreSelectedButton.Click += async (_, _) => await RunBusyActionAsync(RestoreSelectedItemsAsync);
 
-        _refreshLiveButton = CreateButton("Refresh Live", Color.FromArgb(39, 39, 48), Color.FromArgb(244, 244, 245));
-        _refreshLiveButton.Click += async (_, _) => await RunBusyActionAsync(RefreshLivePreviewAsync);
-
-        _openFolderButton = CreateButton("Data Folder", Color.FromArgb(39, 39, 48), Color.FromArgb(244, 244, 245));
-        _openFolderButton.Click += (_, _) => _controller.OpenDataFolder();
-
-        _setupExtensionButton = CreateButton("Browser Extension...", Color.FromArgb(39, 39, 48), Color.FromArgb(244, 244, 245));
-        _setupExtensionButton.Click += (_, _) => _controller.ShowBrowserExtensionSetup();
-
-        _pauseResumeButton = CreateButton("Pause (Ctrl+Shift+P)", Color.FromArgb(46, 46, 56), Color.FromArgb(244, 244, 245));
-        _pauseResumeButton.Click += (_, _) => _controller.ToggleManualRecordingPause();
-
-        _pinMomentButton = CreateButton("Pin Moment (Ctrl+Shift+M)", Color.FromArgb(234, 88, 12), Color.White);
+        _pinMomentButton = CreateButton("Pin (Ctrl+Shift+M)");
         _pinMomentButton.Click += async (_, _) => await _controller.TriggerQuickPinOverlayAsync();
 
-        _privacyRulesButton = CreateButton("Privacy Rules...", Color.FromArgb(39, 39, 48), Color.FromArgb(244, 244, 245));
-        _privacyRulesButton.Click += (_, _) => _controller.ShowPrivacyRulesDialog();
+        _pauseResumeButton = CreateButton("Pause (Ctrl+Shift+P)");
+        _pauseResumeButton.Click += (_, _) => _controller.ToggleManualRecordingPause();
 
-        _dailyRecapButton = CreateButton("Daily Recap", Color.FromArgb(124, 58, 237), Color.White);
+        _dailyRecapButton = CreateButton("Recap");
         _dailyRecapButton.Click += (_, _) => _controller.ShowDailyRecapDialog(
             _timelineScrubber?.SelectedDate ?? DateOnly.FromDateTime(DateTime.Now),
             JumpToClusterById);
 
-        _exportButton = CreateButton("Export...", Color.FromArgb(39, 39, 48), Color.FromArgb(244, 244, 245));
+        _exportButton = CreateButton("Export...");
         _exportButton.Click += (_, _) => OpenExportModal();
 
-        _storageButton = CreateButton("Storage...", Color.FromArgb(39, 39, 48), Color.FromArgb(244, 244, 245));
-        _storageButton.Click += (_, _) => _controller.ShowStorageSettingsDialog();
+        _toolsMenu = new ContextMenuStrip
+        {
+            BackColor = UiTheme.Surface,
+            ForeColor = UiTheme.TextPrimary,
+            ShowImageMargin = false
+        };
+        _refreshLiveMenuItem = new ToolStripMenuItem("Refresh Live Preview");
+        _refreshLiveMenuItem.Click += async (_, _) => await RunBusyActionAsync(RefreshLivePreviewAsync);
+        _extensionMenuItem = new ToolStripMenuItem("Browser Extension...");
+        _extensionMenuItem.Click += (_, _) => _controller.ShowBrowserExtensionSetup();
+        var privacyMenuItem = new ToolStripMenuItem("Privacy Rules...");
+        privacyMenuItem.Click += (_, _) => _controller.ShowPrivacyRulesDialog();
+        var storageMenuItem = new ToolStripMenuItem("Storage & Retention...");
+        storageMenuItem.Click += (_, _) => _controller.ShowStorageSettingsDialog();
+        var folderMenuItem = new ToolStripMenuItem("Open Data Folder");
+        folderMenuItem.Click += (_, _) => _controller.OpenDataFolder();
+
+        _toolsMenu.Items.AddRange(new ToolStripItem[]
+        {
+            _refreshLiveMenuItem,
+            _extensionMenuItem,
+            new ToolStripSeparator(),
+            privacyMenuItem,
+            storageMenuItem,
+            folderMenuItem
+        });
+
+        _toolsButton = CreateButton("Tools ▾");
+        _toolsButton.Click += (_, _) => _toolsMenu.Show(_toolsButton, new Point(0, _toolsButton.Height));
 
         actionRow.Controls.AddRange(new Control[]
         {
-            _saveNowButton, _restoreSelectedButton, _refreshLiveButton, _openFolderButton,
-            _setupExtensionButton, _pauseResumeButton, _pinMomentButton, _privacyRulesButton,
-            _dailyRecapButton, _exportButton, _storageButton
+            _saveNowButton, _restoreSelectedButton, _pinMomentButton, _pauseResumeButton,
+            _dailyRecapButton, _exportButton, _toolsButton
         });
 
         var settingsRow = new FlowLayoutPanel
@@ -287,7 +300,7 @@ internal sealed class MainForm : Form
             Height = 44,
             ColumnCount = 4,
             Padding = new Padding(12, 6, 12, 6),
-            BackColor = Color.FromArgb(20, 20, 26)
+            BackColor = UiTheme.Canvas
         };
         searchBarPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
         searchBarPanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -298,8 +311,8 @@ internal sealed class MainForm : Form
         {
             Dock = DockStyle.Fill,
             PlaceholderText = "Search recall (e.g. 'Tuesday afternoon PDF', 'yesterday morning', 'githb', 'is:pinned')...",
-            BackColor = Color.FromArgb(32, 32, 40),
-            ForeColor = Color.FromArgb(244, 244, 245),
+            BackColor = UiTheme.Elevated,
+            ForeColor = UiTheme.TextPrimary,
             BorderStyle = BorderStyle.FixedSingle,
             Margin = new Padding(0, 2, 8, 2)
         };
@@ -312,30 +325,30 @@ internal sealed class MainForm : Form
             }
         };
 
-        _searchButton = CreateButton("Search", Color.FromArgb(37, 99, 235), Color.White);
+        _searchButton = CreateButton("Search", primary: true);
         _searchButton.MinimumSize = new Size(0, 28);
         _searchButton.Margin = new Padding(0, 0, 6, 0);
         _searchButton.Click += async (_, _) => await RunSearchAsync();
 
-        _pinnedFilterButton = CreateButton("Pinned Moments", Color.FromArgb(39, 39, 48), Color.FromArgb(249, 115, 22));
+        _pinnedFilterButton = CreateButton("Pinned");
         _pinnedFilterButton.MinimumSize = new Size(0, 28);
         _pinnedFilterButton.Margin = new Padding(0, 0, 6, 0);
         _pinnedFilterButton.Click += async (_, _) =>
         {
             _isPinnedFilterActive = !_isPinnedFilterActive;
             _pinnedFilterButton.BackColor = _isPinnedFilterActive
-                ? Color.FromArgb(234, 88, 12)
-                : Color.FromArgb(39, 39, 48);
+                ? UiTheme.PrimaryButtonBack
+                : UiTheme.SecondaryButtonBack;
             _pinnedFilterButton.ForeColor = _isPinnedFilterActive
-                ? Color.White
-                : Color.FromArgb(249, 115, 22);
+                ? UiTheme.PrimaryButtonFore
+                : UiTheme.SecondaryButtonFore;
             if (_isPinnedFilterActive || _isSearchMode)
             {
                 await RunSearchAsync();
             }
         };
 
-        _clearSearchButton = CreateButton("Clear", Color.FromArgb(39, 39, 48), Color.FromArgb(212, 212, 216));
+        _clearSearchButton = CreateButton("Clear");
         _clearSearchButton.MinimumSize = new Size(0, 28);
         _clearSearchButton.Margin = new Padding(0);
         _clearSearchButton.Visible = false;
@@ -350,21 +363,26 @@ internal sealed class MainForm : Form
         {
             Dock = DockStyle.Top,
             Height = 1,
-            BackColor = Color.FromArgb(42, 42, 54)
+            BackColor = UiTheme.Border
         };
 
         // Main split layout
         var splitContainer = new SplitContainer
         {
             Dock = DockStyle.Fill,
-            BackColor = Color.FromArgb(42, 42, 54),
-            SplitterWidth = 4
+            BackColor = UiTheme.Border,
+            SplitterWidth = 2
         };
         Load += (_, _) =>
         {
+            if (splitContainer.Width < 200)
+            {
+                return;
+            }
+
             try
             {
-                int availableWidth = Math.Max(100, splitContainer.Width);
+                int availableWidth = splitContainer.Width;
                 int p1Min = Math.Min(260, availableWidth / 3);
                 int p2Min = Math.Min(460, Math.Max(120, availableWidth - p1Min - 40));
                 splitContainer.Panel1MinSize = Math.Min(p1Min, Math.Max(25, availableWidth / 2));
@@ -383,7 +401,7 @@ internal sealed class MainForm : Form
         {
             Dock = DockStyle.Fill,
             Padding = new Padding(12),
-            BackColor = Color.FromArgb(20, 20, 26)
+            BackColor = UiTheme.Canvas
         };
 
         var leftHeader = new Label
@@ -392,7 +410,7 @@ internal sealed class MainForm : Form
             Dock = DockStyle.Top,
             Height = 26,
             Font = new Font("Segoe UI Semibold", 10.5f),
-            ForeColor = Color.FromArgb(244, 244, 245)
+            ForeColor = UiTheme.TextPrimary
         };
 
         _workspaceListBox = new ListBox
@@ -401,8 +419,8 @@ internal sealed class MainForm : Form
             BorderStyle = BorderStyle.FixedSingle,
             IntegralHeight = false,
             ItemHeight = 24,
-            BackColor = Color.FromArgb(26, 26, 33),
-            ForeColor = Color.FromArgb(244, 244, 245)
+            BackColor = UiTheme.Surface,
+            ForeColor = UiTheme.TextPrimary
         };
         _workspaceListBox.SelectedIndexChanged += (_, _) => OnWorkspaceSelectionChanged();
 
@@ -430,13 +448,13 @@ internal sealed class MainForm : Form
         {
             Dock = DockStyle.Fill,
             PlaceholderText = "Workspace name (e.g. Work)",
-            BackColor = Color.FromArgb(32, 32, 40),
-            ForeColor = Color.FromArgb(244, 244, 245),
+            BackColor = UiTheme.Elevated,
+            ForeColor = UiTheme.TextPrimary,
             BorderStyle = BorderStyle.FixedSingle,
             Margin = new Padding(0, 2, 6, 2)
         };
 
-        _saveWorkspaceButton = CreateButton("Save Workspace", Color.FromArgb(37, 99, 235), Color.White);
+        _saveWorkspaceButton = CreateButton("Save Workspace", primary: true);
         _saveWorkspaceButton.Margin = new Padding(0);
         _saveWorkspaceButton.Click += async (_, _) => await RunBusyActionAsync(SaveNamedWorkspaceAsync);
 
@@ -450,13 +468,14 @@ internal sealed class MainForm : Form
             Margin = new Padding(0)
         };
 
-        _restoreWorkspaceButton = CreateButton("Restore", Color.FromArgb(22, 163, 74), Color.White);
+        _restoreWorkspaceButton = CreateButton("Restore");
         _restoreWorkspaceButton.Click += async (_, _) => await RunBusyActionAsync(RestoreSelectedWorkspaceAsync);
 
-        _renameWorkspaceButton = CreateButton("Rename", Color.FromArgb(39, 39, 48), Color.FromArgb(244, 244, 245));
+        _renameWorkspaceButton = CreateButton("Rename");
         _renameWorkspaceButton.Click += (_, _) => RenameSelectedWorkspace();
 
-        _deleteWorkspaceButton = CreateButton("Delete", Color.FromArgb(127, 29, 29), Color.FromArgb(254, 202, 202));
+        _deleteWorkspaceButton = CreateButton("Delete");
+        _deleteWorkspaceButton.ForeColor = UiTheme.TextSecondary;
         _deleteWorkspaceButton.Click += (_, _) => DeleteSelectedWorkspace();
 
         workspaceActionRow.Controls.AddRange(new Control[]
@@ -477,7 +496,7 @@ internal sealed class MainForm : Form
         {
             Dock = DockStyle.Fill,
             Padding = new Padding(12),
-            BackColor = Color.FromArgb(24, 24, 30)
+            BackColor = UiTheme.Surface
         };
 
         var rightHeaderRow = new TableLayoutPanel
@@ -498,19 +517,19 @@ internal sealed class MainForm : Form
             Dock = DockStyle.Fill,
             TextAlign = ContentAlignment.MiddleLeft,
             Font = new Font("Segoe UI Semibold", 10.5f),
-            ForeColor = Color.FromArgb(244, 244, 245)
+            ForeColor = UiTheme.TextPrimary
         };
 
-        _jumpToTimelineButton = CreateButton("Jump to Timeline", Color.FromArgb(234, 88, 12), Color.White);
+        _jumpToTimelineButton = CreateButton("Jump to Timeline", primary: true);
         _jumpToTimelineButton.Margin = new Padding(4, 0, 4, 0);
         _jumpToTimelineButton.Visible = false;
         _jumpToTimelineButton.Click += (_, _) => JumpToSelectedSearchHit();
 
-        _selectAllButton = CreateButton("Select All", Color.FromArgb(39, 39, 48), Color.FromArgb(244, 244, 245));
+        _selectAllButton = CreateButton("Select All");
         _selectAllButton.Margin = new Padding(4, 0, 4, 0);
         _selectAllButton.Click += (_, _) => SetAllPreviewChecked(true);
 
-        _selectNoneButton = CreateButton("Select None", Color.FromArgb(39, 39, 48), Color.FromArgb(244, 244, 245));
+        _selectNoneButton = CreateButton("Select None");
         _selectNoneButton.Margin = new Padding(0);
         _selectNoneButton.Click += (_, _) => SetAllPreviewChecked(false);
 
@@ -527,8 +546,8 @@ internal sealed class MainForm : Form
             FullRowSelect = true,
             GridLines = false,
             ShowGroups = true,
-            BackColor = Color.FromArgb(28, 28, 36),
-            ForeColor = Color.FromArgb(244, 244, 245),
+            BackColor = UiTheme.Canvas,
+            ForeColor = UiTheme.TextPrimary,
             BorderStyle = BorderStyle.FixedSingle,
             HeaderStyle = ColumnHeaderStyle.Nonclickable
         };
@@ -537,7 +556,7 @@ internal sealed class MainForm : Form
         _previewListView.Columns.Add("Position / Details", 190);
         _previewListView.ItemChecked += (_, _) =>
         {
-            if (_previewReady && !_suppressUiEvents)
+            if (_previewReady && !_suppressUiEvents && !IsDisposed && _previewHeaderLabel is not null)
             {
                 UpdatePreviewCounts();
             }
@@ -550,8 +569,8 @@ internal sealed class MainForm : Form
             FullRowSelect = true,
             GridLines = false,
             Visible = false,
-            BackColor = Color.FromArgb(28, 28, 36),
-            ForeColor = Color.FromArgb(244, 244, 245),
+            BackColor = UiTheme.Canvas,
+            ForeColor = UiTheme.TextPrimary,
             BorderStyle = BorderStyle.FixedSingle,
             HeaderStyle = ColumnHeaderStyle.Nonclickable
         };
@@ -575,8 +594,8 @@ internal sealed class MainForm : Form
         var statusStrip = new StatusStrip
         {
             SizingGrip = false,
-            BackColor = Color.FromArgb(20, 20, 26),
-            ForeColor = Color.FromArgb(212, 212, 216)
+            BackColor = UiTheme.Canvas,
+            ForeColor = UiTheme.TextSecondary
         };
 
         _recordingStatusLabel = new ToolStripStatusLabel("Recording: ACTIVE")
@@ -584,7 +603,7 @@ internal sealed class MainForm : Form
             BorderSides = ToolStripStatusLabelBorderSides.Right,
             Padding = new Padding(4, 0, 8, 0),
             Font = new Font("Segoe UI Semibold", 9f),
-            ForeColor = Color.FromArgb(34, 197, 94)
+            ForeColor = UiTheme.TextPrimary
         };
         _bridgeStatusLabel = new ToolStripStatusLabel("Browser Bridge: Disconnected")
         {
@@ -727,7 +746,7 @@ internal sealed class MainForm : Form
                 })
                 {
                     Tag = hit,
-                    ForeColor = hit.IsPinned ? Color.FromArgb(253, 186, 116) : Color.FromArgb(244, 244, 245)
+                    ForeColor = hit.IsPinned ? UiTheme.TextPrimary : UiTheme.TextSecondary
                 };
                 _searchResultsListView.Items.Add(lvi);
             }
@@ -1352,7 +1371,7 @@ internal sealed class MainForm : Form
                 }, pinGroup)
                 {
                     Checked = true,
-                    ForeColor = Color.FromArgb(253, 186, 116)
+                    ForeColor = UiTheme.TextPrimary
                 });
             }
 
@@ -1371,7 +1390,7 @@ internal sealed class MainForm : Form
                     }, tabsGroup)
                     {
                         Checked = true,
-                        ForeColor = tab.IsActive ? Color.FromArgb(147, 197, 253) : Color.FromArgb(244, 244, 245),
+                        ForeColor = tab.IsActive ? UiTheme.TextPrimary : UiTheme.TextSecondary,
                         Tag = new PreviewRowTag(PreviewRowKind.TimelineTab, i)
                     });
                 }
@@ -1632,7 +1651,7 @@ internal sealed class MainForm : Form
                         ? "Latest Auto-Save"
                         : selected?.AutoSaveHistory is not null
                             ? $"Auto-Save History ({selected.AutoSaveHistory.Snapshot.CapturedAtUtc.ToLocalTime():HH:mm:ss})"
-                            : $"Workspace: {selected?.Workspace?.Name}");
+                            : $"Workspace: {selected?.Workspace?.Name ?? "Selected"}");
 
         _previewHeaderLabel.Text = $"{prefix} — {checkedCount}/{total} checked";
     }
@@ -1726,19 +1745,19 @@ internal sealed class MainForm : Form
                 _recordingStatusLabel.Text = string.IsNullOrWhiteSpace(recStatus.Reason)
                     ? "Recording: AUTO-PAUSED"
                     : $"Recording: AUTO-PAUSED ({recStatus.Reason})";
-                _recordingStatusLabel.ForeColor = Color.FromArgb(245, 158, 11);
+                _recordingStatusLabel.ForeColor = Color.FromArgb(180, 180, 190);
                 _pauseResumeButton.Text = $"Pause ({_controller.CurrentSettings.PauseHotkey})";
                 break;
             case RecordingState.ManuallyPaused:
                 _recordingStatusLabel.Text = recStatus.ManualPauseUntilUtc is DateTimeOffset until
                     ? $"Recording: PAUSED until {until.ToLocalTime():HH:mm}"
                     : "Recording: PAUSED";
-                _recordingStatusLabel.ForeColor = Color.FromArgb(161, 161, 170);
+                _recordingStatusLabel.ForeColor = UiTheme.TextMuted;
                 _pauseResumeButton.Text = $"Resume ({_controller.CurrentSettings.PauseHotkey})";
                 break;
             default:
                 _recordingStatusLabel.Text = "Recording: ACTIVE";
-                _recordingStatusLabel.ForeColor = Color.FromArgb(34, 197, 94);
+                _recordingStatusLabel.ForeColor = UiTheme.TextPrimary;
                 _pauseResumeButton.Text = $"Pause ({_controller.CurrentSettings.PauseHotkey})";
                 break;
         }
@@ -1747,9 +1766,9 @@ internal sealed class MainForm : Form
             ? $"Browser Bridge: Connected ({string.Join(", ", connected)})"
             : "Browser Bridge: Disconnected";
 
-        _setupExtensionButton.Text = connected.Count > 0
+        _extensionMenuItem.Text = connected.Count > 0
             ? $"Browser Extension: Connected ({string.Join(", ", connected)})"
-            : "Setup Browser Extension...";
+            : "Browser Extension...";
 
         DateTimeOffset? lastSaved = _controller.LastSavedAtUtc;
         _lastSavedLabel.Text = lastSaved.HasValue
@@ -1793,30 +1812,13 @@ internal sealed class MainForm : Form
     {
         _saveNowButton.Enabled = enabled;
         _restoreSelectedButton.Enabled = enabled;
-        _refreshLiveButton.Enabled = enabled;
+        _refreshLiveMenuItem.Enabled = enabled;
         _saveWorkspaceButton.Enabled = enabled;
         _restoreWorkspaceButton.Enabled = enabled;
     }
 
-    private static Button CreateButton(string text, Color backColor, Color foreColor)
-    {
-        var btn = new Button
-        {
-            Text = text,
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            MinimumSize = new Size(0, 32),
-            Padding = new Padding(10, 4, 10, 4),
-            Margin = new Padding(0, 0, 8, 0),
-            FlatStyle = FlatStyle.Flat,
-            BackColor = backColor,
-            ForeColor = foreColor,
-            Cursor = Cursors.Hand
-        };
-        btn.FlatAppearance.BorderSize = 1;
-        btn.FlatAppearance.BorderColor = Color.FromArgb(60, 60, 74);
-        return btn;
-    }
+    private static Button CreateButton(string text, bool primary = false) =>
+        UiTheme.CreateButton(text, primary, minHeight: 32);
 
     private static string FormatBoundsAndState(BoundsRect bounds, int showCmd)
     {
@@ -1854,14 +1856,22 @@ internal sealed class MainForm : Form
             Width = 380,
             Height = 155,
             ShowInTaskbar = false,
-            BackColor = Color.FromArgb(24, 24, 30),
-            ForeColor = Color.FromArgb(244, 244, 245)
+            BackColor = UiTheme.Surface,
+            ForeColor = UiTheme.TextPrimary
         };
 
-        var label = new Label { Text = labelText, Left = 14, Top = 14, Width = 335, ForeColor = Color.FromArgb(244, 244, 245) };
-        var box = new TextBox { Text = initialValue, Left = 14, Top = 38, Width = 335, BackColor = Color.FromArgb(36, 36, 44), ForeColor = Color.FromArgb(244, 244, 245) };
-        var ok = new Button { Text = "OK", DialogResult = DialogResult.OK, Left = 190, Top = 74, Width = 75, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(37, 99, 235), ForeColor = Color.White };
-        var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, Left = 274, Top = 74, Width = 75, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(45, 45, 54), ForeColor = Color.White };
+        var label = new Label { Text = labelText, Left = 14, Top = 14, Width = 335, ForeColor = UiTheme.TextPrimary };
+        var box = new TextBox { Text = initialValue, Left = 14, Top = 38, Width = 335, BackColor = UiTheme.Elevated, ForeColor = UiTheme.TextPrimary };
+        var ok = UiTheme.CreateButton("OK", primary: true, minHeight: 28);
+        ok.DialogResult = DialogResult.OK;
+        ok.Left = 190;
+        ok.Top = 74;
+        ok.Width = 75;
+        var cancel = UiTheme.CreateButton("Cancel", primary: false, minHeight: 28);
+        cancel.DialogResult = DialogResult.Cancel;
+        cancel.Left = 274;
+        cancel.Top = 74;
+        cancel.Width = 75;
 
         dialog.Controls.AddRange(new Control[] { label, box, ok, cancel });
         dialog.AcceptButton = ok;

@@ -100,8 +100,9 @@ internal sealed class PrivacyRulesForm : Form
             Text = "Add Rule",
             Dock = DockStyle.Fill,
             FlatStyle = FlatStyle.Flat,
-            BackColor = Color.FromArgb(37, 99, 235),
-            ForeColor = Color.White,
+            BackColor = UiTheme.PrimaryButtonBack,
+            ForeColor = UiTheme.PrimaryButtonFore,
+            Font = new Font("Segoe UI Semibold", 9f),
             Margin = new Padding(0, 1, 6, 1)
         };
         addBtn.FlatAppearance.BorderSize = 0;
@@ -112,11 +113,12 @@ internal sealed class PrivacyRulesForm : Form
             Text = "Delete",
             Dock = DockStyle.Fill,
             FlatStyle = FlatStyle.Flat,
-            BackColor = Color.FromArgb(153, 27, 27),
-            ForeColor = Color.White,
+            BackColor = UiTheme.Elevated,
+            ForeColor = UiTheme.TextPrimary,
             Margin = new Padding(0, 1, 0, 1)
         };
-        removeBtn.FlatAppearance.BorderSize = 0;
+        removeBtn.FlatAppearance.BorderSize = 1;
+        removeBtn.FlatAppearance.BorderColor = UiTheme.Border;
         removeBtn.Click += (_, _) => DeleteSelectedRules();
 
         addRow.Controls.Add(_ruleTypeBox, 0, 0);
@@ -128,7 +130,7 @@ internal sealed class PrivacyRulesForm : Form
         {
             Dock = DockStyle.Bottom,
             Height = 24,
-            ForeColor = Color.FromArgb(251, 191, 36),
+            ForeColor = UiTheme.TextSecondary,
             Text = string.Empty
         };
 

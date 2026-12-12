@@ -20,8 +20,8 @@ internal sealed class PinMomentOverlayForm : Form
         TopMost = true;
         Width = 540;
         Height = 138;
-        BackColor = Color.FromArgb(24, 24, 30);
-        ForeColor = Color.FromArgb(244, 244, 245);
+        BackColor = UiTheme.Surface;
+        ForeColor = UiTheme.TextPrimary;
         Font = new Font("Segoe UI", 9.5f);
         Padding = new Padding(2);
 
@@ -33,7 +33,7 @@ internal sealed class PinMomentOverlayForm : Form
         var inner = new Panel
         {
             Dock = DockStyle.Fill,
-            BackColor = Color.FromArgb(24, 24, 30),
+            BackColor = UiTheme.Surface,
             Padding = new Padding(14, 10, 14, 10)
         };
 
@@ -43,7 +43,7 @@ internal sealed class PinMomentOverlayForm : Form
             Dock = DockStyle.Top,
             Height = 22,
             Font = new Font("Segoe UI Semibold", 9f),
-            ForeColor = Color.FromArgb(249, 115, 22)
+            ForeColor = UiTheme.TextPrimary
         };
 
         _noteBox = new TextBox
@@ -51,8 +51,8 @@ internal sealed class PinMomentOverlayForm : Form
             Dock = DockStyle.Top,
             Height = 30,
             Font = new Font("Segoe UI", 10.5f),
-            BackColor = Color.FromArgb(36, 36, 44),
-            ForeColor = Color.FromArgb(244, 244, 245),
+            BackColor = UiTheme.Elevated,
+            ForeColor = UiTheme.TextPrimary,
             BorderStyle = BorderStyle.FixedSingle,
             PlaceholderText = "Add a quick note + #tags (Enter to save, Esc to cancel)..."
         };
@@ -69,7 +69,7 @@ internal sealed class PinMomentOverlayForm : Form
             Text = "Enter = Pin Moment   ·   Esc = Cancel",
             Dock = DockStyle.Left,
             AutoSize = true,
-            ForeColor = Color.FromArgb(161, 161, 170),
+            ForeColor = UiTheme.TextMuted,
             Padding = new Padding(0, 4, 0, 0)
         };
 
@@ -79,8 +79,9 @@ internal sealed class PinMomentOverlayForm : Form
             Dock = DockStyle.Right,
             Width = 92,
             FlatStyle = FlatStyle.Flat,
-            BackColor = Color.FromArgb(234, 88, 12),
-            ForeColor = Color.White
+            BackColor = UiTheme.PrimaryButtonBack,
+            ForeColor = UiTheme.PrimaryButtonFore,
+            Font = new Font("Segoe UI Semibold", 9f)
         };
         saveBtn.FlatAppearance.BorderSize = 0;
         saveBtn.Click += (_, _) => ConfirmAndClose();
@@ -91,11 +92,12 @@ internal sealed class PinMomentOverlayForm : Form
             Dock = DockStyle.Right,
             Width = 76,
             FlatStyle = FlatStyle.Flat,
-            BackColor = Color.FromArgb(45, 45, 54),
-            ForeColor = Color.White,
+            BackColor = UiTheme.Elevated,
+            ForeColor = UiTheme.TextPrimary,
             Margin = new Padding(0, 0, 6, 0)
         };
-        cancelBtn.FlatAppearance.BorderSize = 0;
+        cancelBtn.FlatAppearance.BorderSize = 1;
+        cancelBtn.FlatAppearance.BorderColor = UiTheme.Border;
         cancelBtn.Click += (_, _) => Close();
 
         hintRow.Controls.Add(hintLabel);
@@ -109,7 +111,7 @@ internal sealed class PinMomentOverlayForm : Form
 
         Paint += (_, e) =>
         {
-            using var pen = new Pen(Color.FromArgb(249, 115, 22), 2f);
+            using var pen = new Pen(UiTheme.TextPrimary, 1.5f);
             e.Graphics.DrawRectangle(pen, 1, 1, Width - 2, Height - 2);
         };
 

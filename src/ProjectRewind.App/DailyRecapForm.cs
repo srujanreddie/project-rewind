@@ -63,13 +63,13 @@ internal sealed class DailyRecapForm : Form
         };
         _datePicker.ValueChanged += (_, _) => LoadDate(DateOnly.FromDateTime(_datePicker.Value.Date));
 
-        var refreshBtn = MakeButton("Recompute", Color.FromArgb(39, 39, 48), Color.White);
+        var refreshBtn = MakeButton("Recompute", UiTheme.Elevated, UiTheme.TextPrimary);
         refreshBtn.Click += (_, _) => LoadDate(DateOnly.FromDateTime(_datePicker.Value.Date));
 
-        var exportDayBtn = MakeButton("Export This Day...", Color.FromArgb(37, 99, 235), Color.White);
+        var exportDayBtn = MakeButton("Export...", UiTheme.PrimaryButtonBack, UiTheme.PrimaryButtonFore);
         exportDayBtn.Click += (_, _) => _onExportDay(DateOnly.FromDateTime(_datePicker.Value.Date));
 
-        var jumpClusterBtn = MakeButton("Jump to Selected Cluster", Color.FromArgb(234, 88, 12), Color.White);
+        var jumpClusterBtn = MakeButton("Open Cluster", UiTheme.Elevated, UiTheme.TextPrimary);
         jumpClusterBtn.Click += (_, _) => JumpToSelectedCluster();
 
         topBar.Controls.AddRange(new Control[] { titleLbl, _datePicker, refreshBtn, exportDayBtn, jumpClusterBtn });
@@ -80,17 +80,17 @@ internal sealed class DailyRecapForm : Form
             Height = 76,
             ColumnCount = 4,
             Padding = new Padding(12, 8, 12, 4),
-            BackColor = Color.FromArgb(16, 16, 20)
+            BackColor = UiTheme.Canvas
         };
         for (int i = 0; i < 4; i++)
         {
             kpiPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25f));
         }
 
-        _activeTimeValue = AddKpiCard(kpiPanel, 0, "Total Active Time", Color.FromArgb(59, 130, 246));
-        _clustersCountValue = AddKpiCard(kpiPanel, 1, "Context Clusters", Color.FromArgb(16, 185, 129));
-        _domainsCountValue = AddKpiCard(kpiPanel, 2, "Top Domains Tracked", Color.FromArgb(168, 85, 247));
-        _pinsCountValue = AddKpiCard(kpiPanel, 3, "Pinned Moments", Color.FromArgb(249, 115, 22));
+        _activeTimeValue = AddKpiCard(kpiPanel, 0, "Total Active Time", UiTheme.TextPrimary);
+        _clustersCountValue = AddKpiCard(kpiPanel, 1, "Context Clusters", Color.FromArgb(196, 196, 204));
+        _domainsCountValue = AddKpiCard(kpiPanel, 2, "Top Domains Tracked", Color.FromArgb(148, 148, 158));
+        _pinsCountValue = AddKpiCard(kpiPanel, 3, "Pinned Moments", Color.FromArgb(110, 110, 120));
 
         var bodyGrid = new TableLayoutPanel
         {
@@ -104,8 +104,8 @@ internal sealed class DailyRecapForm : Form
         bodyGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 52f));
         bodyGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 48f));
 
-        _appsChart = new HorizontalBarChartPanel("Top Desktop Applications", Color.FromArgb(59, 130, 246));
-        _domainsChart = new HorizontalBarChartPanel("Top 10 Domains", Color.FromArgb(16, 185, 129));
+        _appsChart = new HorizontalBarChartPanel("Top Desktop Applications", UiTheme.TextPrimary);
+        _domainsChart = new HorizontalBarChartPanel("Top 10 Domains", Color.FromArgb(172, 172, 182));
 
         _keyPagesList = new ListView
         {

@@ -5,15 +5,15 @@
   <title>Project Rewind</title>
   <style>
     :root {
-      --bg: #121215;
-      --surface: #1b1b20;
-      --border: #2c2c35;
-      --text: #f4f4f5;
-      --muted: #a1a1aa;
-      --accent: #3b82f6;
-      --pin: #f97316;
-      --active: #22c55e;
-      --auto: #f59e0b;
+      --bg: #0b0b0d;
+      --surface: #141418;
+      --elevated: #1c1c22;
+      --border: #2e2e36;
+      --text: #f5f5f7;
+      --muted: #8e8e98;
+      --accent: #f5f5f7;
+      --active: #f5f5f7;
+      --auto: #a1a1aa;
       --paused: #71717a;
     }
     * { box-sizing: border-box; }
@@ -48,8 +48,8 @@
       background: var(--surface);
       border: 1px solid var(--border);
     }
-    .badge.connected { color: var(--active); border-color: #14532d; }
-    .badge.offline { color: var(--auto); border-color: #78350f; }
+    .badge.connected { color: var(--text); border-color: #52525b; }
+    .badge.offline { color: var(--muted); border-color: var(--border); }
     .status-card {
       background: var(--surface);
       border: 1px solid var(--border);
@@ -93,11 +93,11 @@
       margin-bottom: 8px;
       text-align: center;
     }
-    .btn:hover { background: #26262e; }
-    .btn-pin { background: var(--pin); border-color: var(--pin); color: #111; }
-    .btn-pin:hover { background: #fb923c; }
-    .btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-    .btn-primary:hover { background: #2563eb; }
+    .btn:hover { background: var(--elevated); }
+    .btn-pin { background: var(--elevated); border-color: #3f3f48; color: var(--text); }
+    .btn-pin:hover { background: #26262e; }
+    .btn-primary { background: var(--accent); border-color: var(--accent); color: #0b0b0d; }
+    .btn-primary:hover { background: #d4d4d8; }
     .footer {
       display: flex;
       justify-content: space-between;

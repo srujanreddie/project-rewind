@@ -44,10 +44,10 @@ internal sealed class TimelineScrubberControl : Control
             ControlStyles.ResizeRedraw,
             true);
 
-        Height = 112;
-        MinimumSize = new Size(400, 108);
-        BackColor = Color.FromArgb(18, 18, 22);
-        ForeColor = Color.FromArgb(244, 244, 245);
+        Height = 108;
+        MinimumSize = new Size(400, 104);
+        BackColor = UiTheme.Canvas;
+        ForeColor = UiTheme.TextPrimary;
         Font = new Font("Segoe UI", 9f);
 
         _previewDebounceTimer = new System.Windows.Forms.Timer { Interval = PreviewDebounceMs };
@@ -64,8 +64,8 @@ internal sealed class TimelineScrubberControl : Control
         {
             Dock = DockStyle.Top,
             Height = ToolbarHeight,
-            BackColor = Color.FromArgb(24, 24, 30),
-            Padding = new Padding(10, 4, 10, 3),
+            BackColor = UiTheme.Surface,
+            Padding = new Padding(12, 4, 12, 3),
             WrapContents = false
         };
 
@@ -77,8 +77,8 @@ internal sealed class TimelineScrubberControl : Control
             Format = DateTimePickerFormat.Short,
             Width = 108,
             Margin = new Padding(4, 2, 4, 0),
-            CalendarForeColor = Color.FromArgb(244, 244, 245),
-            CalendarMonthBackground = Color.FromArgb(28, 28, 34)
+            CalendarForeColor = UiTheme.TextPrimary,
+            CalendarMonthBackground = UiTheme.Elevated
         };
         _datePicker.ValueChanged += (_, _) =>
         {
@@ -381,8 +381,8 @@ internal sealed class TimelineScrubberControl : Control
         g.SmoothingMode = SmoothingMode.AntiAlias;
 
         Rectangle track = GetTrackBounds();
-        using var trackBg = new SolidBrush(Color.FromArgb(26, 26, 33));
-        using var borderPen = new Pen(Color.FromArgb(44, 44, 56), 1f);
+        using var trackBg = new SolidBrush(UiTheme.Surface);
+        using var borderPen = new Pen(UiTheme.Border, 1f);
         g.FillRectangle(trackBg, track);
         g.DrawRectangle(borderPen, track);
 
@@ -405,11 +405,11 @@ internal sealed class TimelineScrubberControl : Control
                 float segW = Math.Max(3f, x2 - x1);
 
                 Color segColor = GetCategoryColor(item.ActiveAppName);
-                using var segBrush = new SolidBrush(Color.FromArgb(205, segColor));
+                using var segBrush = new SolidBrush(Color.FromArgb(215, segColor));
                 g.FillRectangle(segBrush, x1, track.Top + 6, segW, Math.Max(6, track.Height - 12));
             }
 
-            // Glowing orange bookmark diamonds for Pinned Moments
+            // Crisp monochrome pinned moment diamond markers
             foreach (PinnedMomentRecord pin in _bucket.PinnedMoments)
             {
                 if (pin.SnapshotTimestampUtcMs < _viewStartMs || pin.SnapshotTimestampUtcMs > _viewEndMs)
@@ -419,15 +419,15 @@ internal sealed class TimelineScrubberControl : Control
 
                 float px = track.Left + (float)((double)(pin.SnapshotTimestampUtcMs - _viewStartMs) / span) * track.Width;
                 float py = track.Top + track.Height / 2f;
-                using var glowBrush = new SolidBrush(Color.FromArgb(85, 249, 115, 22));
-                using var coreBrush = new SolidBrush(Color.FromArgb(249, 115, 22));
-                g.FillEllipse(glowBrush, px - 8, py - 8, 16, 16);
+                using var glowBrush = new SolidBrush(Color.FromArgb(65, 255, 255, 255));
+                using var coreBrush = new SolidBrush(UiTheme.TextPrimary);
+                g.FillEllipse(glowBrush, px - 7, py - 7, 14, 14);
                 PointF[] diamond =
                 {
-                    new(px, py - 6),
-                    new(px + 6, py),
-                    new(px, py + 6),
-                    new(px - 6, py)
+                    new(px, py - 5),
+                    new(px + 5, py),
+                    new(px, py + 5),
+                    new(px - 5, py)
                 };
                 g.FillPolygon(coreBrush, diamond);
             }
@@ -436,9 +436,9 @@ internal sealed class TimelineScrubberControl : Control
             if (_playheadUtcMs >= _viewStartMs && _playheadUtcMs <= _viewEndMs)
             {
                 float hx = track.Left + (float)((double)(_playheadUtcMs - _viewStartMs) / span) * track.Width;
-                using var headPen = new Pen(Color.FromArgb(244, 244, 245), 2f);
+                using var headPen = new Pen(UiTheme.TextPrimary, 1.8f);
                 g.DrawLine(headPen, hx, track.Top - 5, hx, track.Bottom + 3);
-                using var capBrush = new SolidBrush(Color.FromArgb(59, 130, 246));
+                using var capBrush = new SolidBrush(UiTheme.TextPrimary);
                 PointF[] tri = { new(hx - 5, track.Top - 7), new(hx + 5, track.Top - 7), new(hx, track.Top - 1) };
                 g.FillPolygon(capBrush, tri);
             }
@@ -504,8 +504,8 @@ internal sealed class TimelineScrubberControl : Control
 
     private static void ApplyZoomStyle(Button btn, bool active)
     {
-        btn.BackColor = active ? Color.FromArgb(59, 130, 246) : Color.FromArgb(39, 39, 48);
-        btn.ForeColor = Color.White;
+        btn.BackColor = active ? UiTheme.PrimaryButtonBack : UiTheme.Elevated;
+        btn.ForeColor = active ? UiTheme.PrimaryButtonFore : UiTheme.TextPrimary;
     }
 
     private static Button MakeMiniBtn(string text, int width)
@@ -516,8 +516,8 @@ internal sealed class TimelineScrubberControl : Control
             Width = width,
             Height = 24,
             FlatStyle = FlatStyle.Flat,
-            BackColor = Color.FromArgb(39, 39, 48),
-            ForeColor = Color.White,
+            BackColor = UiTheme.Elevated,
+            ForeColor = UiTheme.TextPrimary,
             Margin = new Padding(2, 1, 2, 0),
             Cursor = Cursors.Hand
         };
@@ -529,26 +529,26 @@ internal sealed class TimelineScrubberControl : Control
     {
         if (ContextClusterEngine.IsBrowserApp(appName))
         {
-            return Color.FromArgb(16, 185, 129); // Emerald
+            return Color.FromArgb(165, 165, 174);
         }
 
         string lower = appName.ToLowerInvariant();
         if (lower.Contains("code") || lower.Contains("devenv") || lower.Contains("rider") || lower.Contains("cursor"))
         {
-            return Color.FromArgb(59, 130, 246); // Blue
+            return Color.FromArgb(228, 228, 234);
         }
 
         if (lower.Contains("acrobat") || lower.Contains("pdf") || lower.Contains("obsidian") || lower.Contains("winword") || lower.Contains("notepad"))
         {
-            return Color.FromArgb(168, 85, 247); // Purple
+            return Color.FromArgb(128, 128, 138);
         }
 
         if (lower.Contains("terminal") || lower.Contains("powershell") || lower.Contains("cmd") || lower.Contains("explorer"))
         {
-            return Color.FromArgb(20, 184, 166); // Teal
+            return Color.FromArgb(96, 96, 106);
         }
 
-        return Color.FromArgb(100, 116, 139);
+        return Color.FromArgb(72, 72, 82);
     }
 
     internal static TimelineBucketItem FindNearestSnapshot(IReadOnlyList<TimelineBucketItem> items, long targetUtcMs)

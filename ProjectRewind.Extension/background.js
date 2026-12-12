@@ -78,7 +78,7 @@ function updateActionBadge(status, reason) {
   try {
     if (recordingStatus === "AUTO_PAUSED") {
       void chrome.action.setBadgeText({ text: "AUTO" });
-      void chrome.action.setBadgeBackgroundColor({ color: "#D97706" });
+      void chrome.action.setBadgeBackgroundColor({ color: "#27272A" });
       void chrome.action.setTitle({
         title: recordingReason
           ? `Project Rewind — Auto-Paused (${recordingReason})`
@@ -86,7 +86,7 @@ function updateActionBadge(status, reason) {
       });
     } else if (recordingStatus === "MANUALLY_PAUSED") {
       void chrome.action.setBadgeText({ text: "PAUS" });
-      void chrome.action.setBadgeBackgroundColor({ color: "#6B7280" });
+      void chrome.action.setBadgeBackgroundColor({ color: "#52525B" });
       void chrome.action.setTitle({ title: "Project Rewind — Paused" });
     } else {
       void chrome.action.setBadgeText({ text: "" });
@@ -991,7 +991,7 @@ async function handleRestoreWindow(msg) {
             createProperties: { windowId: createdWin.id }
           });
           if (chrome.tabGroups && typeof chrome.tabGroups.update === "function") {
-            await chrome.tabGroups.update(groupId, { title: groupTitle, color: "orange" });
+            await chrome.tabGroups.update(groupId, { title: groupTitle, color: "grey" });
           }
         }
       } catch {

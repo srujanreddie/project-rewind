@@ -112,8 +112,9 @@ internal sealed class WorkspaceRestoreDialog : Form
             Width = 136,
             Height = 30,
             FlatStyle = FlatStyle.Flat,
-            BackColor = Color.FromArgb(37, 99, 235),
-            ForeColor = Color.White
+            BackColor = UiTheme.PrimaryButtonBack,
+            ForeColor = UiTheme.PrimaryButtonFore,
+            Font = new Font("Segoe UI Semibold", 9f)
         };
         restoreBtn.FlatAppearance.BorderSize = 0;
 

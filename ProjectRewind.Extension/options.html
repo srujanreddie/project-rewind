@@ -5,13 +5,12 @@
   <title>Project Rewind — Privacy Blocklist</title>
   <style>
     :root {
-      --bg: #121215;
-      --surface: #1b1b20;
-      --border: #2c2c35;
-      --text: #f4f4f5;
-      --muted: #a1a1aa;
-      --accent: #3b82f6;
-      --danger: #dc2626;
+      --bg: #0b0b0d;
+      --surface: #141418;
+      --border: #2e2e36;
+      --text: #f5f5f7;
+      --muted: #8e8e98;
+      --accent: #f5f5f7;
     }
     * { box-sizing: border-box; }
     body {
@@ -41,13 +40,13 @@
     button {
       padding: 8px 14px;
       border-radius: 6px;
-      border: 1px solid var(--border);
+      border: 1px solid var(--accent);
       background: var(--accent);
-      color: #fff;
+      color: #0b0b0d;
       font-weight: 600;
       cursor: pointer;
     }
-    button.danger { background: transparent; color: #fca5a5; border-color: #7f1d1d; padding: 4px 10px; }
+    button.danger { background: transparent; color: var(--muted); border-color: var(--border); padding: 4px 10px; }
     .list {
       background: var(--surface);
       border: 1px solid var(--border);
@@ -66,11 +65,12 @@
       font-size: 11px;
       padding: 2px 6px;
       border-radius: 4px;
-      background: #27272f;
-      color: #93c5fd;
+      background: #1c1c22;
+      color: var(--text);
+      border: 1px solid var(--border);
     }
     .pattern { flex: 1; font-family: Consolas, monospace; font-size: 12px; word-break: break-all; }
-    .status { margin-top: 10px; font-size: 12px; color: #fbbf24; min-height: 18px; }
+    .status { margin-top: 10px; font-size: 12px; color: var(--muted); min-height: 18px; }
   </style>
 </head>
 <body>
