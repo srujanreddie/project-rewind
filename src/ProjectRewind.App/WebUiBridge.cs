@@ -167,7 +167,8 @@ internal sealed class WebUiBridge
             todayRecap = _controller.BuildDailyRecap(today),
             privacyRules = _controller.ListPrivacyRules(),
             dataDirectory = _controller.DataDirectory,
-            dataDirectorySizeBytes = _controller.GetDataDirectorySizeBytes()
+            dataDirectorySizeBytes = _controller.GetDataDirectorySizeBytes(),
+            isFullScreen = _ownerWindow is MainForm mf && mf.IsFullScreen
         };
     }
 
@@ -453,6 +454,19 @@ internal sealed class WebUiBridge
             case "showBrowserExtensionSetup":
                 _controller.ShowBrowserExtensionSetup();
                 return new { ok = true };
+
+            case "toggleFullScreen":
+            {
+                bool active = _ownerWindow is MainForm mf && mf.ToggleFullScreen();
+                return new { isFullScreen = active, state = BuildStateSnapshot() };
+            }
+
+            case "setFullScreen":
+            {
+                bool enable = GetBool(args, "enabled", true);
+                bool active = _ownerWindow is MainForm mf && mf.SetFullScreen(enable);
+                return new { isFullScreen = active, state = BuildStateSnapshot() };
+            }
 
             default:
                 throw new InvalidOperationException($"Unknown bridge method '{method}'.");

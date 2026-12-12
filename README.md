@@ -9,7 +9,7 @@
     <img src="https://img.shields.io/badge/.NET-10.0%20WinForms-111111?style=flat-square&logo=dotnet" alt=".NET 10" />
     <img src="https://img.shields.io/badge/Storage-SQLite%20WAL%20%2B%20FTS5%20%2B%20DPAPI-0f766e?style=flat-square" alt="Storage" />
     <img src="https://img.shields.io/badge/Browser-Chrome%20%26%20Edge%20MV3-222222?style=flat-square&logo=googlechrome" alt="Browser Extension" />
-    <img src="https://img.shields.io/badge/Tests-79%20Passing-2ea44f?style=flat-square" alt="Tests Passing" />
+    <img src="https://img.shields.io/badge/Tests-82%20Passing-2ea44f?style=flat-square" alt="Tests Passing" />
     <img src="https://img.shields.io/badge/License-MIT-444444?style=flat-square" alt="License MIT" />
   </p>
 </div>
@@ -27,6 +27,7 @@ Every window focus transition, project context, browser tab, pinned moment, reca
 ### Live Embedded WebView2 Emerald UI (New in v6.0.0)
 - **WebView2 Desktop Host & JSON-RPC Bridge (`WebUiBridge.cs`)** — Embeds the compiled `saas-ui/dist/` bundle inside `ProjectRewind.App.exe` and serves it over a local virtual host (`app.projectrewind.local`) with real-time state events, DWM dark titlebar integration, and zero cloud traffic.
 - **4 Live Emerald Dual-Surface Views** — **Timeline & Live** (obsidian timeline scrubber, clipboard copy-back, `#F8FAFA` workspace & auto-save switcher), **Search & Clips** (FTS5 + `clip:` filters + dark recall cards), **Clusters & Recap** (light bento analytics + animated progression curve + V-node cluster restore), and **Privacy & Settings**.
+- **Borderless Full Screen Mode (`F11` / `Esc`)** — One-click header toggle and `F11` / `Esc` shortcuts expand `ProjectRewind.App.exe` to true borderless full screen while cleanly restoring normal or maximized window bounds on exit.
 
 ### Standalone UI/UX Architectures (`desktop-ui/` & `saas-ui/`)
 - **Editorial Windows Desktop UI Shell (`desktop-ui/`)** — Electron + React + Tailwind v4 + Framer Motion frameless desktop shell (`1280×800`, min `1024×700`), Warm Cream/Apricot Peach/Royal Navy/Coral palette, `SkewHeading`, `FadeInStagger`, `CountUp`, `SmoothAccordion`, `ViewTransition`, `MediaDropzoneSlot`, and accessible modal/drawer overlays.

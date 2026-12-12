@@ -10,8 +10,16 @@ internal sealed class MainForm : Form
     private readonly WebUiBridge _bridge;
     private readonly WebView2 _webView;
     private readonly System.Windows.Forms.Timer _tickTimer;
+    private FullScreenRestoreState? _fullScreenRestoreState;
     private bool _webReady;
     private bool _shownMinimizeHint;
+
+    internal sealed record FullScreenRestoreState(
+        FormBorderStyle BorderStyle,
+        FormWindowState WindowState,
+        Rectangle Bounds);
+
+    internal bool IsFullScreen => _fullScreenRestoreState is not null;
 
     public MainForm(TrayAppContext controller)
     {
@@ -41,6 +49,91 @@ internal sealed class MainForm : Form
         Load += async (_, _) => await InitializeWebViewAsync();
         FormClosing += OnFormClosing;
         FormClosed += OnFormClosed;
+    }
+
+    internal bool ToggleFullScreen() => SetFullScreen(!IsFullScreen);
+
+    internal bool SetFullScreen(bool enable)
+    {
+        if (IsDisposed)
+        {
+            return false;
+        }
+
+        bool wasFullScreen = IsFullScreen;
+        ApplyFullScreen(this, enable, ref _fullScreenRestoreState);
+        if (wasFullScreen != IsFullScreen)
+        {
+            // Keep the WebView2 header toggle synced when triggered via F11 / Esc / HTML5 fullscreen.
+            PushStateEvent("stateUpdated");
+        }
+
+        return IsFullScreen;
+    }
+
+    internal static bool ApplyFullScreen(
+        Form form,
+        bool enable,
+        ref FullScreenRestoreState? savedState,
+        Rectangle? fullScreenBoundsOverride = null)
+    {
+        if (enable)
+        {
+            if (savedState is not null)
+            {
+                return true;
+            }
+
+            Rectangle restoreBounds = form.WindowState == FormWindowState.Normal
+                ? form.Bounds
+                : form.RestoreBounds;
+            savedState = new FullScreenRestoreState(form.FormBorderStyle, form.WindowState, restoreBounds);
+
+            Rectangle targetBounds = fullScreenBoundsOverride ?? Screen.FromControl(form).Bounds;
+            form.SuspendLayout();
+            try
+            {
+                form.WindowState = FormWindowState.Normal;
+                form.FormBorderStyle = FormBorderStyle.None;
+                form.Bounds = targetBounds;
+            }
+            finally
+            {
+                form.ResumeLayout(true);
+            }
+
+            return true;
+        }
+
+        if (savedState is null)
+        {
+            return false;
+        }
+
+        FullScreenRestoreState restore = savedState;
+        savedState = null;
+
+        form.SuspendLayout();
+        try
+        {
+            form.WindowState = FormWindowState.Normal;
+            form.FormBorderStyle = restore.BorderStyle;
+            if (restore.Bounds.Width > 0 && restore.Bounds.Height > 0)
+            {
+                form.Bounds = restore.Bounds;
+            }
+
+            if (restore.WindowState == FormWindowState.Maximized)
+            {
+                form.WindowState = FormWindowState.Maximized;
+            }
+        }
+        finally
+        {
+            form.ResumeLayout(true);
+        }
+
+        return false;
     }
 
     internal void SyncSettingsFromController()
@@ -122,6 +215,11 @@ internal sealed class MainForm : Form
                 PushStateEvent("stateUpdated");
             };
 
+            core.ContainsFullScreenElementChanged += (_, _) =>
+            {
+                SetFullScreen(core.ContainsFullScreenElement);
+            };
+
             core.Navigate($"https://{WebUiBridge.VirtualHostName}/index.html");
             _tickTimer.Start();
         }
@@ -170,6 +268,23 @@ internal sealed class MainForm : Form
         {
             // Older Windows 10 builds may not support attribute 20.
         }
+    }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if (keyData == Keys.F11)
+        {
+            ToggleFullScreen();
+            return true;
+        }
+
+        if (keyData == Keys.Escape && IsFullScreen)
+        {
+            SetFullScreen(false);
+            return true;
+        }
+
+        return base.ProcessCmdKey(ref msg, keyData);
     }
 
     private void OnFormClosing(object? sender, FormClosingEventArgs e)

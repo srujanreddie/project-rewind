@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
-import { ArrowRightToLine, ChevronDown, Mail, Search } from 'lucide-react'
+import { ArrowRightToLine, ChevronDown, Mail, Maximize2, Minimize2, Search } from 'lucide-react'
 
 export interface TopNavLink {
   id: string
@@ -17,6 +17,8 @@ export interface TopNavBarProps {
   onSearchClick?: () => void
   onMailClick?: () => void
   onActionIconClick?: () => void
+  isFullScreen?: boolean
+  onToggleFullScreen?: () => void
   ctaLabel?: string
   onCtaClick?: () => void
   surface?: 'dark' | 'light'
@@ -30,6 +32,8 @@ export function TopNavBar({
   onSearchClick,
   onMailClick,
   onActionIconClick,
+  isFullScreen = false,
+  onToggleFullScreen,
   ctaLabel = 'Primary CTA',
   onCtaClick,
   surface = 'dark',
@@ -176,6 +180,29 @@ export function TopNavBar({
           >
             <ArrowRightToLine className="h-4 w-4" strokeWidth={1.75} />
           </button>
+
+          {onToggleFullScreen && (
+            <button
+              type="button"
+              onClick={onToggleFullScreen}
+              aria-label={isFullScreen ? 'Exit full screen (F11)' : 'Enter full screen (F11)'}
+              aria-pressed={isFullScreen}
+              title={isFullScreen ? 'Exit Full Screen (F11 / Esc)' : 'Full Screen (F11)'}
+              className={`${iconBtnClass} ${
+                isFullScreen
+                  ? isDark
+                    ? 'border-[#00E5A0]/50 bg-[#00E5A0]/12 text-[#00E5A0]'
+                    : 'border-[#00CC8E] bg-[#EDF2F1] text-[#0F1715]'
+                  : ''
+              }`}
+            >
+              {isFullScreen ? (
+                <Minimize2 className="h-4 w-4" strokeWidth={1.75} />
+              ) : (
+                <Maximize2 className="h-4 w-4" strokeWidth={1.75} />
+              )}
+            </button>
+          )}
 
           <button
             type="button"

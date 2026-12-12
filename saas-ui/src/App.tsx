@@ -79,7 +79,10 @@ export function App() {
   const [bucket, setBucket] = useState<TimelineDayBucket>(EMPTY_STATE.todayBucket)
   const [selectedSnapshot, setSelectedSnapshot] = useState<RecallSnapshotRecord | null>(null)
   const [selectedPin, setSelectedPin] = useState<PinnedMomentRecord | null>(null)
+  const [browserFullScreen, setBrowserFullScreen] = useState<boolean>(false)
   const [statusMessage, setStatusMessage] = useState<string>('Ready')
+
+  const isFullScreen = isEmbeddedInDesktop() ? Boolean(state.isFullScreen) : browserFullScreen
 
   const loadSnapshotDetail = async (snapshotId: number) => {
     const res = await invokeRewind<{
@@ -135,6 +138,52 @@ export function App() {
     setStatusMessage('Saved current desktop & browser snapshot.')
   }
 
+  const handleToggleFullScreen = async () => {
+    if (isEmbeddedInDesktop()) {
+      const res = await invokeRewind<{ isFullScreen: boolean; state: AppBridgeState }>(
+        'toggleFullScreen',
+      )
+      setState(res.state)
+      setStatusMessage(
+        res.isFullScreen
+          ? 'Full screen mode enabled (press F11 or Esc to exit).'
+          : 'Exited full screen mode.',
+      )
+      return
+    }
+
+    if (document.fullscreenElement) {
+      await document.exitFullscreen()
+    } else {
+      await document.documentElement.requestFullscreen()
+    }
+  }
+
+  useEffect(() => {
+    const onFsChange = () => setBrowserFullScreen(Boolean(document.fullscreenElement))
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'F11' && !isEmbeddedInDesktop()) {
+        e.preventDefault()
+        void handleToggleFullScreen()
+      } else if (e.key === 'Escape' && isEmbeddedInDesktop() && state.isFullScreen) {
+        e.preventDefault()
+        void invokeRewind<{ isFullScreen: boolean; state: AppBridgeState }>('setFullScreen', {
+          enabled: false,
+        }).then((res) => {
+          setState(res.state)
+          setStatusMessage('Exited full screen mode.')
+        })
+      }
+    }
+
+    document.addEventListener('fullscreenchange', onFsChange)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [state.isFullScreen])
+
   const handleJumpFromSearch = async (snapshotId: number, timestampUtcMs: number) => {
     const dt = new Date(timestampUtcMs)
     const y = dt.getFullYear()
@@ -158,6 +207,8 @@ export function App() {
         onSearchClick={() => setActiveNav('search')}
         onMailClick={() => void invokeRewind('showBrowserExtensionSetup')}
         onActionIconClick={() => void invokeRewind('openDataFolder')}
+        isFullScreen={isFullScreen}
+        onToggleFullScreen={() => void handleToggleFullScreen()}
         ctaLabel="Save Snapshot"
         onCtaClick={() => void handleSaveSnapshotNow()}
         brandSlot={

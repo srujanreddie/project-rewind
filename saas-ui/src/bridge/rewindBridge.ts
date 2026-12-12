@@ -219,6 +219,7 @@ export interface AppBridgeState {
   privacyRules: PrivacyRule[]
   dataDirectory: string
   dataDirectorySizeBytes: number
+  isFullScreen?: boolean
 }
 
 interface WebViewHost {
