@@ -1,0 +1,60 @@
+@import "tailwindcss";
+
+@theme {
+  --color-obsidian: #0A0F0D;
+  --color-slate-green: #121816;
+  --color-light-canvas: #F8FAFA;
+  --color-light-surface: #F4F7F6;
+  --color-mint-gray: #EDF2F1;
+  --color-mint-border: #DCE4E2;
+  --color-emerald: #00E5A0;
+  --color-emerald-hover: #00CC8E;
+  --color-ink-light: #FFFFFF;
+  --color-muted-light: #94A39E;
+  --color-ink-dark: #0F1715;
+  --color-slate-dark: #52605C;
+
+  --font-sans: "Inter", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+}
+
+@layer base {
+  html {
+    background-color: var(--color-obsidian);
+    color: var(--color-ink-light);
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+  }
+
+  button,
+  a,
+  select,
+  input,
+  [role="button"] {
+    outline: none;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  select:focus-visible,
+  input:focus-visible,
+  [role="button"]:focus-visible {
+    outline: 2px solid var(--color-emerald);
+    outline-offset: 2px;
+  }
+}
+
+/* Faint 1px geometric gridlines + subtle dark-emerald ambient glows */
+.bg-obsidian-grid {
+  background-color: #0A0F0D;
+  background-image:
+    radial-gradient(60% 45% at 50% 0%, rgba(0, 229, 160, 0.11) 0%, rgba(10, 15, 13, 0) 70%),
+    radial-gradient(45% 40% at 85% 65%, rgba(0, 229, 160, 0.06) 0%, rgba(10, 15, 13, 0) 75%),
+    linear-gradient(to right, rgba(255, 255, 255, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.04) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 64px 64px, 64px 64px;
+}
+
+/* Trapezoidal V-model node geometry */
+.trapezoid-node {
+  clip-path: polygon(0% 0%, 100% 0%, 94% 100%, 6% 100%);
+}

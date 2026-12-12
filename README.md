@@ -4,7 +4,7 @@
   <p><strong>A local-first, privacy-shielded Windows 10/11 personal workflow recall engine &amp; session manager (.NET 10 + SQLite WAL/FTS5 + MV3).</strong></p>
 
   <p>
-    <img src="https://img.shields.io/badge/Version-v4.0.0-111111?style=flat-square" alt="Version v4.0.0" />
+    <img src="https://img.shields.io/badge/Version-v5.0.0-111111?style=flat-square" alt="Version v5.0.0" />
     <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-000000?style=flat-square&logo=windows" alt="Platform" />
     <img src="https://img.shields.io/badge/.NET-10.0%20WinForms-111111?style=flat-square&logo=dotnet" alt=".NET 10" />
     <img src="https://img.shields.io/badge/Storage-SQLite%20WAL%20%2B%20FTS5%20%2B%20DPAPI-0f766e?style=flat-square" alt="Storage" />
@@ -18,13 +18,17 @@
 
 ## Overview
 
-**Project Rewind v4.0** adds a **Secret-Safe Clipboard & Error Snippet Time Capsule** and **Adaptive Layout Snap on Restore** to the minimal monochrome `.NET 10` WinForms desktop daemon (`ProjectRewind.App.exe`) and Manifest V3 browser extension (`ProjectRewind.Extension`).
+**Project Rewind v5.0** includes standalone React + Tailwind + Framer Motion UI/UX architectures (`desktop-ui/` and `saas-ui/`) alongside the `.NET 10` WinForms desktop daemon (`ProjectRewind.App.exe`) with Secret-Safe Clipboard Time Capsule, Adaptive Layout Snap, and the Manifest V3 browser extension (`ProjectRewind.Extension`).
 
 Every window focus transition, project context, browser tab, pinned moment, recap metric, and search index stays strictly on your machine in `%LOCALAPPDATA%\ProjectRewind\` (`rewind.db` in SQLite WAL + FTS5, plus DPAPI-encrypted `CurrentUser` session files)—with zero cloud uploads or external telemetry.
 
-## What's Included in v4.0.0
+## What's Included in v5.0.0
 
-### Secret-Safe Clipboard Time Capsule & Adaptive Layout Snap (New in v4.0.0)
+### Standalone UI/UX Architectures (`desktop-ui/` & `saas-ui/`) (New in v5.0.0)
+- **Editorial Windows Desktop UI Shell (`desktop-ui/`)** — Electron + React + Tailwind v4 + Framer Motion frameless desktop shell (`1280×800`, min `1024×700`), Warm Cream/Apricot Peach/Royal Navy/Coral palette, `SkewHeading`, `FadeInStagger`, `CountUp`, `SmoothAccordion`, `ViewTransition`, `MediaDropzoneSlot`, and accessible modal/drawer overlays.
+- **Emerald Dual-Surface B2B UI System (`saas-ui/`)** — React + Tailwind v4 + Framer Motion architecture featuring `#0A0F0D` obsidian gridlines & `#F8FAFA` light sections with `#00E5A0` accents, `FolderTabPanel`, 4-column `FeatureCapabilityGrid`, `FilterableCatalogGrid`, `AsymmetricEditorialGrid`, `InteractiveProcessFlowchart`, `SplitBentoMetricCard` (`AnimatedCurveSvg`), and `PlanSwitcher`.
+
+### Secret-Safe Clipboard Time Capsule & Adaptive Layout Snap
 - **Secret-Safe Clipboard & Error Snippet Time Capsule (`clip:`)** — Listens to Win32 `AddClipboardFormatListener` (`WM_CLIPBOARDUPDATE`), skips password managers (`Bitwarden.exe`, `1Password.exe`, `KeePass.exe`, `KeePassXC.exe`), Windows clipboard-exclusion markers, and Incognito/blocked windows, drops standalone tokens/keys/Luhn payment cards/banking URLs while redacting inline secrets via `PrivacyEngine`, classifies (`Error`, `Command`, `Url`, `Snippet`), indexes into SQLite `v4` (`clipboard_snippets` + `recall_fts`), supports `clip:` searches & `Clips` filtering, marks snippets on the timeline, and supports double-click copy-back.
 - **Adaptive Layout Snap on Restore (`Restore Layout`)** — Enhances `SessionRestorer` (`Saved Pixels`, `60/40 Editor + Browser`, `50/50 Split`, `3-Pane Focus Grid`, `Proportional Screen Fit`) so restoring sessions or Context Clusters onto different laptop resolutions or monitor DPIs lays out editors, browsers, terminals, and folders cleanly without overlap.
 
@@ -109,6 +113,8 @@ ProjectRewind.slnx
 │   ├── popup.html & popup.js            # Connection badge, pause toggle, quick pin, open desktop app
 │   ├── options.html & options.js        # Domain & title regex blocklist editor synced to desktop SQLite
 │   └── icons/                           # 16px, 48px, and 128px monochrome icons
+├── desktop-ui/                          # Editorial Electron + React + Framer Motion desktop UI shell
+├── saas-ui/                             # Dual-surface emerald React + Framer Motion B2B UI architecture
 ├── installer/
 │   └── ProjectRewind.iss                # Inno Setup 6 x64 installer template + Native Messaging registry setup
 └── tests/ProjectRewind.Tests/           # xUnit suite (79 tests across Phases 0–5 + 50k search benchmark)
@@ -117,7 +123,7 @@ ProjectRewind.slnx
 ## Quick Start
 
 ### Option 1 — Portable Release (End Users, No `.NET` Install Needed)
-1. Download **`ProjectRewind-v4.0.0-win-x64.zip`** (or standalone **`ProjectRewind.App.exe`**) from [Releases](../../releases/tag/v4.0.0).
+1. Download **`ProjectRewind-v5.0.0-win-x64.zip`** (or standalone **`ProjectRewind.App.exe`**) from [Releases](../../releases/tag/v5.0.0).
 2. Extract to a permanent folder and run `ProjectRewind.App.exe`.
 3. *(Optional Browser Sync)* Click **Browser Extension...**, open `chrome://extensions` or `edge://extensions`, turn ON **Developer mode**, and load the extracted `ProjectRewind.Extension/` folder.
 

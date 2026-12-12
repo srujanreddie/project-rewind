@@ -1,0 +1,86 @@
+@import "tailwindcss";
+
+@theme {
+  --color-canvas: #FFF5EC;
+  --color-peach: #FFCE8A;
+  --color-navy: #1E2952;
+  --color-coral: #F0784A;
+  --color-coral-hover: #DC6336;
+  --color-surface: #FFFFFF;
+  --color-dropzone: #F5E6D8;
+  --color-ink: #1A1A1A;
+  --color-slate: #555555;
+
+  --font-display: "Montserrat", "Syncopate", "Segoe UI", system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", "Poppins", "Segoe UI", system-ui, sans-serif;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    overflow: hidden;
+  }
+
+  button,
+  a,
+  [role="button"],
+  input,
+  textarea,
+  select {
+    outline: none;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  [role="button"]:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible {
+    outline: 2px solid var(--color-coral);
+    outline-offset: 2px;
+  }
+}
+
+.app-drag {
+  -webkit-app-region: drag;
+  user-select: none;
+}
+
+.app-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+.font-editorial {
+  font-family: var(--font-display);
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+/* Subtle custom scrollbars for the warm cream canvas */
+.editorial-scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.editorial-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.editorial-scroll::-webkit-scrollbar-thumb {
+  background: rgba(30, 41, 82, 0.18);
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+.editorial-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(30, 41, 82, 0.34);
+  background-clip: content-box;
+}

@@ -20,3 +20,10 @@ coverage/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Node / Electron UI shell
+node_modules/
+desktop-ui/dist/
+desktop-ui/dist-electron/
+saas-ui/dist/
+*.tsbuildinfo
